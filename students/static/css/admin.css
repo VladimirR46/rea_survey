@@ -122,6 +122,8 @@
 .level-name { font-size: 13px; font-weight: 600; color: var(--muted); }
 
 .others { font-size: 13px; margin-top: 12px; }
+.texts { list-style: none; padding: 0; margin: 12px 0 0; max-height: 320px; overflow-y: auto; }
+.texts li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid #f0edf8; font-size: 14px; }
 
 /* подсказка при наведении */
 .tip:hover::after {

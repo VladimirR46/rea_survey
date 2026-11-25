@@ -21,9 +21,9 @@
         </div>
         {% if journey and journey.phase != "done" %}
         <ol class="steps" aria-label="Этапы опроса">
-            {% set order = ["survey", "intro", "tasks"] %}
+            {% set order = ["survey", "intro", "tasks", "post"] %}
             {% set cur = order.index(journey.phase) %}
-            {% for name in ["Анкета", "Инструкция", "Выбор"] %}
+            {% for name in ["Анкета", "Инструкция", "Выбор", "Опыт с ИИ"] %}
                 <li class="{% if loop.index0 < cur %}is-done{% elif loop.index0 == cur %}is-now{% endif %}">
                     <span class="step-dot">{% if loop.index0 < cur %}{{ icon("check") }}{% else %}{{ loop.index }}{% endif %}</span>
                     <span class="step-name">{{ name }}</span>

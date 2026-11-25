@@ -15,7 +15,11 @@
         <li><span class="howto-n">3</span><span><b>Попробуйте:</b> нажмите на колонку — здесь выбор никуда не записывается</span></li>
     </ol>
 
-    <div class="scenario">{{ icon("book") }}<span><b>Ситуация:</b> {{ scenario }}</span></div>
+    {% if legacy_scenario %}
+    <div class="scenario">{{ icon("book") }}<span><b>Ситуация:</b> {{ legacy_scenario }}</span></div>
+    {% else %}
+    <div class="scenario">{{ icon("sparkle") }}<span><b>Вопрос в каждой ситуации:</b> {{ question }}</span></div>
+    {% endif %}
 
     <form method="post" action="{{ url_for('tasks_example') }}">
         {{ compare(rows, name="demo", required=false) }}

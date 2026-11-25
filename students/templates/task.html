@@ -13,9 +13,10 @@
         </ol>
     </div>
 
-    <div class="scenario">{{ icon("book") }}<span><b>Ситуация:</b> {{ scenario }}</span></div>
-
-    <h1 class="task-title">Какой сервис вы предпочли бы использовать?</h1>
+    {% if legacy_scenario %}
+    <div class="scenario">{{ icon("book") }}<span><b>Ситуация:</b> {{ legacy_scenario }}</span></div>
+    {% endif %}
+    <h1 class="task-title">{{ question }}</h1>
 
     {% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
 

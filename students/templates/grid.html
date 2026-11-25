@@ -3,13 +3,13 @@
 
 {% block content %}
 <section class="card q-card q-wide rise">
-    <div class="eyebrow">Вопрос {{ pos }} из {{ total }}</div>
+    <div class="eyebrow">{% if label == "Вопрос" %}Вопрос {{ pos }} из {{ total }}{% else %}{{ label }} · {{ pos }} из {{ total }}{% endif %}</div>
     <h1 class="q-title">{{ question.text }}</h1>
     {% if question.hint %}<p class="q-hint">{{ question.hint }}</p>{% endif %}
 
     {% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
 
-    <form method="post" action="{{ url_for('survey_submit', idx=idx) }}" id="grid-form">
+    <form method="post" action="{{ action }}" id="grid-form">
         <div class="gq" style="--n: {{ question.options|length }}">
             <!-- шапка видна только на широком экране -->
             <div class="gq-head" aria-hidden="true">

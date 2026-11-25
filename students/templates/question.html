@@ -1,22 +1,36 @@
 {% extends "base.html" %}
 {% block title %}Вопрос {{ pos }}{% endblock %}
 
+{# один вариант — radio, несколько — checkbox; разметка общая #}
+{% set multi = question.type == "multi" %}
+{% set kind = "checkbox" if multi else "radio" %}
+{% macro is_on(value) -%}
+{%- if multi %}{{ "checked" if value in selected }}{% else %}{{ "checked" if selected == value }}{% endif -%}
+{%- endmacro %}
+
 {% block content %}
 <section class="card q-card rise">
-    <div class="eyebrow">Вопрос {{ pos }} из {{ total }}</div>
+    <div class="eyebrow">{% if label == "Вопрос" %}Вопрос {{ pos }} из {{ total }}{% else %}{{ label }} · {{ pos }} из {{ total }}{% endif %}</div>
     <h1 class="q-title">{{ question.text }}</h1>
     {% if question.hint %}<p class="q-hint">{{ question.hint }}</p>{% endif %}
 
     {% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
 
-    <form method="post" action="{{ url_for('survey_submit', idx=idx) }}" class="q-form" id="q-form">
-        <div class="opts" role="radiogroup" aria-label="{{ question.text }}">
+    <form method="post" action="{{ action }}" class="q-form" id="q-form">
+        {% if question.type == "text" %}
+            <input type="text" name="value" class="input input-lg" required autofocus
+                   maxlength="{{ question.max_len or other_max }}"
+                   value="{{ selected or '' }}"
+                   placeholder="{{ question.placeholder or '' }}"
+                   aria-label="{{ question.text }}">
+        {% else %}
+        <div class="opts{% if multi %} opts-multi{% endif %}" role="{{ 'group' if multi else 'radiogroup' }}" aria-label="{{ question.text }}">
             {% for opt in question.options %}
                 {% if opt.other %}
                 <div class="opt-other">
                     <label class="opt" style="--i: {{ loop.index0 }}">
-                        <input type="radio" name="value" value="{{ opt.value }}" data-other
-                               {% if selected == opt.value %}checked{% endif %} required>
+                        <input type="{{ kind }}" name="value" value="{{ opt.value }}" data-other
+                               {{ is_on(opt.value) }} {% if not multi %}required{% endif %}>
                         <span class="opt-key">{{ loop.index }}</span>
                         <span class="opt-body"><span class="opt-label">{{ opt.label }}</span></span>
                         <span class="opt-check">{{ icon("check") }}</span>
@@ -28,9 +42,10 @@
                            aria-label="{{ opt.other_placeholder or 'Укажите' }}">
                 </div>
                 {% else %}
-                <label class="opt" style="--i: {{ loop.index0 }}">
-                    <input type="radio" name="value" value="{{ opt.value }}"
-                           {% if selected == opt.value %}checked{% endif %} required>
+                <label class="opt{% if opt.exclusive %} opt-excl{% endif %}" style="--i: {{ loop.index0 }}">
+                    <input type="{{ kind }}" name="value" value="{{ opt.value }}"
+                           {% if opt.exclusive %}data-exclusive{% endif %}
+                           {{ is_on(opt.value) }} {% if not multi %}required{% endif %}>
                     <span class="opt-key">{{ loop.index }}</span>
                     <span class="opt-body">
                         <span class="opt-label">{{ opt.label }}</span>
@@ -41,57 +56,59 @@
                 {% endif %}
             {% endfor %}
         </div>
+        {% endif %}
 
         <!-- «Далее» стоит в разметке первым: Enter отправляет именно его,
              а на экран CSS ставит «Назад» слева -->
         <div class="nav">
-            <button type="submit" class="btn btn-primary" id="next">Далее {{ icon("arrow") }}</button>
+            <button type="submit" class="btn btn-primary" id="next">{{ "Завершить опрос" if finish else "Далее" }} {{ icon("arrow") }}</button>
             {% if has_prev %}
             <button type="submit" name="action" value="back" class="btn btn-ghost" formnovalidate>{{ icon("back") }} Назад</button>
             {% endif %}
         </div>
     </form>
-    <p class="kbd-tip">Можно отвечать с клавиатуры: цифра — вариант, Enter — далее</p>
+    {% if question.type != "text" and question.options|length <= 9 %}
+    <p class="kbd-tip">Можно отвечать с клавиатуры: цифра — {{ "отметить" if multi else "выбрать" }} вариант, Enter — {{ "завершить опрос" if finish else "далее" }}</p>
+    {% endif %}
 </section>
 
 <script>
 (function () {
     var form = document.getElementById("q-form");
-    var next = document.getElementById("next");
-    var radios = form.querySelectorAll('input[type="radio"]');
+    var boxes = form.querySelectorAll('.opts input[name="value"]');
     var other = form.querySelector(".other-input");
-    var timer = null;
+    if (!boxes.length) return;
 
-    function syncOther() {
+    function sync() {
         if (!other) return;
         var on = form.querySelector('input[data-other]:checked');
         other.required = !!on;
     }
 
-    radios.forEach(function (r) {
-        r.addEventListener("change", function () {
-            syncOther();
-            clearTimeout(timer);
-            if (r.hasAttribute("data-other")) {
-                other.focus();
-                return;
+    // выбор только отмечает вариант; переход — по кнопке «Далее»
+    boxes.forEach(function (b) {
+        b.addEventListener("change", function () {
+            if (b.type === "checkbox" && b.checked) {
+                // «Не применяю» снимает остальные отметки, и наоборот
+                var excl = b.hasAttribute("data-exclusive");
+                boxes.forEach(function (o) {
+                    if (o !== b && (excl || o.hasAttribute("data-exclusive"))) o.checked = false;
+                });
             }
-            // обычный вариант: короткая анимация и сразу дальше
-            r.closest(".opt").classList.add("is-pop");
-            timer = setTimeout(function () {
-                form.requestSubmit ? form.requestSubmit(next) : form.submit();
-            }, 320);
+            sync();
+            if (b.hasAttribute("data-other") && b.checked) other.focus();
         });
     });
-    syncOther();
+    sync();
 
     document.addEventListener("keydown", function (e) {
         if (e.target.tagName === "INPUT" && e.target.type === "text") return;
         if (e.metaKey || e.ctrlKey || e.altKey) return;
         var n = parseInt(e.key, 10);
-        if (n >= 1 && n <= radios.length) {
-            radios[n - 1].checked = true;
-            radios[n - 1].dispatchEvent(new Event("change"));
+        if (n >= 1 && n <= boxes.length && boxes.length <= 9) {
+            var b = boxes[n - 1];
+            b.checked = b.type === "checkbox" ? !b.checked : true;
+            b.dispatchEvent(new Event("change"));
         }
     });
 })();

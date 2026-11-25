@@ -2,7 +2,7 @@
 РЭУ им. Г.В. Плеханова.
 
 Поток: согласие -> анкета -> инструкция -> пример -> задания выбора
-(три сервиса) -> благодарность. Состояние респондента хранится в БД
+(три сервиса) -> заключительные вопросы -> благодарность. Состояние респондента хранится в БД
 (stage и step), в куке только UUID.
 """
 
@@ -49,10 +49,14 @@ app.config.update(
 )
 
 # Правите текст согласия — увеличивайте версию
-CONSENT_VERSION = "v1"
+CONSENT_VERSION = "v2"
 
 with open(os.path.join(BASE_DIR, "design/questions.json"), encoding="utf-8") as f:
-    QUESTIONS = json.load(f)["questions"]
+    ALL_QUESTIONS = json.load(f)["questions"]
+
+# анкета до заданий и заключительные вопросы ("after_tasks": true)
+QUESTIONS = [q for q in ALL_QUESTIONS if not q.get("after_tasks")]
+POST_QUESTIONS = [q for q in ALL_QUESTIONS if q.get("after_tasks")]
 
 with open(os.path.join(BASE_DIR, "design/attributes.json"), encoding="utf-8") as f:
     ATTRIBUTES = json.load(f)["attributes"]
@@ -71,12 +75,17 @@ N_ALTS = 3
 LETTERS = "ABC"
 COLUMN_LABELS = ("Сервис А", "Сервис Б", "Сервис В")
 
-# Сценарий выбора: один для всех заданий
-SCENARIO = ("Представьте, что вы выбираете ЛЛМ для подготовки к экзамену: "
-            "вам нужно разобраться в учебном материале и решить "
-            "тренировочные задания.")
-SCENARIO_SHORT = ("Подготовка к экзамену: нужно разобраться в учебном материале "
-                  "и решить тренировочные задания")
+# Сценарий выбора: один для всех заданий. SCENARIO — в инструкции,
+# TASK_QUESTION — вопрос над таблицей в каждой ситуации и в примере
+SCENARIO = ("Представьте, что вы выбираете ЛЛМ-сервис, которым будете "
+            "пользоваться для повседневных задач — учёбы, работы и других дел.")
+TASK_QUESTION = "Какой ЛЛМ-сервис вы предпочли бы использовать для своих повседневных задач?"
+LEGACY_SCENARIO = ("Представьте, что вы выбираете ЛЛМ для подготовки к экзамену: "
+                   "вам нужно разобраться в учебном материале и решить тренировочные задания.")
+LEGACY_SCENARIO_SHORT = ("Подготовка к экзамену: нужно разобраться в учебном материале "
+                         "и решить тренировочные задания")
+LEGACY_TASK_QUESTION = "Какой сервис вы предпочли бы использовать?"
+LEGACY_QUESTION_COLUMNS = ("field", "field_other", "llm_duration")
 
 RESULTS_KEY = os.environ.get("RESULTS_KEY", "")
 ADMIN_HOURS = 12
@@ -84,11 +93,11 @@ ADMIN_HOURS = 12
 # Пример перед заданиями — ровно таблица из описания исследования.
 # Здесь, а не в attributes.json: правка того файла дала бы новый design_id.
 EXAMPLE_SET = (
-    {"accuracy": "chatgpt", "explanations": "claude", "time_saving": "alice",
+    {"accuracy": "chatgpt", "explanations": "claude", "speed": "alice",
      "cost": "deepseek", "access": "gigachat", "privacy": "claude"},
-    {"accuracy": "deepseek", "explanations": "chatgpt", "time_saving": "claude",
+    {"accuracy": "deepseek", "explanations": "chatgpt", "speed": "claude",
      "cost": "gigachat", "access": "alice", "privacy": "gigachat"},
-    {"accuracy": "gigachat", "explanations": "alice", "time_saving": "deepseek",
+    {"accuracy": "gigachat", "explanations": "alice", "speed": "deepseek",
      "cost": "chatgpt", "access": "claude", "privacy": "deepseek"},
 )
 
@@ -211,11 +220,24 @@ def materialize_tasks(rid):
 
     db.execute("UPDATE respondent SET design_id = ?, seed = ? WHERE id = ?",
                (DESIGN_ID, seed, rid))
-    db.commit()
 
 
-def level_view(code, value):
-    lvl = LEVELS.get((code, value), {"label": value})
+def task_attributes(design_id):
+    if design_id is None or design_id == DESIGN_ID:
+        return DESIGN_SPEC["attributes"]
+    row = get_db().execute("SELECT spec_json FROM design WHERE id = ?",
+                           (design_id,)).fetchone()
+    if row and row["spec_json"]:
+        return json.loads(row["spec_json"])["attributes"]
+    return DESIGN_SPEC["attributes"]
+
+
+def legacy_task_design(attributes):
+    return any(attr["code"] == "time_saving" for attr in attributes)
+
+
+def level_view(levels, value):
+    lvl = levels.get(value, {"label": value})
     label, em = lvl["label"], lvl.get("em")
     # «Как у <b>ChatGPT</b>»: бренд выделяется, остальное — обычным текстом
     if em and label.endswith(em):
@@ -223,16 +245,17 @@ def level_view(code, value):
     return {"pre": "", "em": label}
 
 
-def build_table(columns):
+def build_table(columns, attributes):
     """columns — профили в порядке колонок на экране.
     Расшифровка — из снимка дизайна, а не из текущего attributes.json."""
     rows = []
-    for attr in DESIGN_SPEC["attributes"]:
+    for attr in attributes:
+        levels = {level["value"]: level for level in attr["levels"]}
         rows.append({
             "name": attr["name"],
             "icon": attr.get("icon", ""),
             "description": attr.get("description", ""),
-            "cells": [level_view(attr["code"], p.get(attr["code"])) for p in columns],
+            "cells": [level_view(levels, p.get(attr["code"])) for p in columns],
         })
     return rows
 
@@ -243,9 +266,25 @@ def task_columns(row):
 
 
 # ─────────────────────────────  логика анкеты  ─────────────────────────────
+#
+# Типы вопросов (поле "type" в questions.json):
+#   single (по умолчанию) — один вариант, можно с «Другое» (other: true);
+#   multi — несколько вариантов; «Другое» с текстом и исключающий вариант
+#           (exclusive: true, например «Не применяю»). В БД — одна строка,
+#           выбранные коды через «;»;
+#   grid  — таблица «строка × вариант», ответ каждой строки отдельно;
+#   text  — свободный ввод.
+# Вопросы с "after_tasks": true задаются после заданий (этап post).
+
+MULTI_SEP = ";"
+
+
+def qtype(q):
+    return q.get("type", "single")
+
 
 def is_grid(q):
-    return q.get("type") == "grid"
+    return qtype(q) == "grid"
 
 
 def grid_code(q, row):
@@ -270,18 +309,18 @@ def is_skipped(question, answers):
     return value == cond["value"]
 
 
-def next_visible(idx, answers):
-    while idx < len(QUESTIONS):
-        if not is_skipped(QUESTIONS[idx], answers):
+def next_visible(qs, idx, answers):
+    while idx < len(qs):
+        if not is_skipped(qs[idx], answers):
             return idx
         idx += 1
     return None
 
 
-def prev_visible(idx, answers):
+def prev_visible(qs, idx, answers):
     idx -= 1
     while idx >= 0:
-        if not is_skipped(QUESTIONS[idx], answers):
+        if not is_skipped(qs[idx], answers):
             return idx
         idx -= 1
     return None
@@ -294,12 +333,13 @@ def other_option(question):
     return None
 
 
-def clean_other_text(raw):
-    return " ".join((raw or "").split())[:OTHER_MAX_LEN]
+def clean_text(raw, limit=OTHER_MAX_LEN):
+    """Схлопывает пробелы и обрезает по длине."""
+    return " ".join((raw or "").split())[:limit]
 
 
 def answer_codes(q):
-    """Все коды, под которыми в БД лежат ответы этого вопроса."""
+    """Коды, под которыми ответы вопроса лежат в БД."""
     if is_grid(q):
         return [grid_code(q, r) for r in q["rows"]]
     codes = [q["code"]]
@@ -308,21 +348,53 @@ def answer_codes(q):
     return codes
 
 
+def visible_step(qs, idx, answers):
+    """У незавершённой анкеты прежней версии до текущего шага могут быть пробелы."""
+    for i, q in enumerate(qs[:idx]):
+        required = answer_codes(q) if is_grid(q) else [q["code"]]
+        if not is_skipped(q, answers) and not all(answers.get(c) for c in required):
+            return i
+    return next_visible(qs, idx, answers)
+
+
+def csv_columns(q):
+    """Колонки CSV: у множественного выбора — 0/1 на каждый вариант."""
+    if qtype(q) == "multi":
+        cols = [f'{q["code"]}_{o["value"]}' + ("_selected" if o.get("other") else "")
+                for o in q["options"]]
+        if other_option(q):
+            cols.append(q["code"] + OTHER_SUFFIX)
+        return cols
+    return answer_codes(q)
+
+
+def csv_values(q, ans):
+    if qtype(q) != "multi":
+        return [ans.get(c, "") for c in answer_codes(q)]
+    raw = ans.get(q["code"])
+    picked = set(raw.split(MULTI_SEP)) if raw else None
+    vals = ["" if picked is None else int(o["value"] in picked) for o in q["options"]]
+    if other_option(q):
+        vals.append(ans.get(q["code"] + OTHER_SUFFIX, ""))
+    return vals
+
+
 def prune_hidden_answers(rid):
     """Удаляет ответы на вопросы, ставшие ненужными после смены
-    ветвящего ответа, и текст «другого», если выбран обычный вариант."""
+    ветвящего ответа, и текст «другого», если сам вариант не выбран."""
     db = get_db()
     while True:
         answers = get_answers(rid)
         drop = set()
-        for q in QUESTIONS:
+        for q in ALL_QUESTIONS:
             if is_skipped(q, answers):
                 drop.update(c for c in answer_codes(q) if c in answers)
                 continue
             other_code = q["code"] + OTHER_SUFFIX
             if other_code in answers:
                 opt = other_option(q)
-                if opt is None or answers.get(q["code"]) != opt["value"]:
+                picked = (answers.get(q["code"]) or "").split(MULTI_SEP)
+                if opt is None or opt["value"] not in picked:
                     drop.add(other_code)
         if not drop:
             return answers
@@ -330,24 +402,23 @@ def prune_hidden_answers(rid):
             "DELETE FROM survey_answer WHERE respondent_id = ? AND question_code = ?",
             [(rid, code) for code in sorted(drop)],
         )
-        db.commit()
 
 
-def progress(idx, answers):
-    visible = [i for i, q in enumerate(QUESTIONS) if not is_skipped(q, answers)]
+def progress(qs, idx, answers):
+    visible = [i for i, q in enumerate(qs) if not is_skipped(q, answers)]
     pos = sum(1 for i in visible if i <= idx) or 1
     return pos, len(visible)
 
 
 def journey(phase, pos=1, total=1):
-    """Общий прогресс для полоски в шапке: анкета — первая четверть,
-    инструкция — до 35%, задания — остальное."""
-    if phase == "survey":
-        pct = 25 * (pos - 1) / max(total, 1)
+    """Общий прогресс для полоски в шапке: анкета — до 25%, инструкция —
+    до 35%, задания — до 85%, заключительные вопросы — остальное."""
+    span = {"survey": (0, 25), "tasks": (35, 85), "post": (85, 100)}
+    if phase in span:
+        a, b = span[phase]
+        pct = a + (b - a) * (pos - 1) / max(total, 1)
     elif phase == "intro":
         pct = 25 + 5 * (pos - 1)
-    elif phase == "tasks":
-        pct = 35 + 65 * (pos - 1) / max(total, 1)
     else:
         pct = 100
     return {"phase": phase, "pct": round(pct, 1)}
@@ -355,11 +426,18 @@ def journey(phase, pos=1, total=1):
 
 def finish_all(rid):
     db = get_db()
-    db.execute("UPDATE respondent SET finished_at = ? WHERE id = ? "
-               "AND finished_at IS NULL", (now(), rid))
+    db.execute("UPDATE respondent SET stage = 'done', step = 0, "
+               "finished_at = COALESCE(finished_at, ?) WHERE id = ?", (now(), rid))
     db.commit()
-    _set_step(rid, 0, stage="done")
     return redirect(url_for("thanks"))
+
+
+def finish_tasks(rid):
+    """Задания пройдены: дальше заключительные вопросы, если они есть."""
+    if POST_QUESTIONS:
+        _set_step(rid, 0, stage="post")
+        return redirect(url_for("post", idx=0))
+    return finish_all(rid)
 
 
 def redirect_to_stage(r):
@@ -373,6 +451,8 @@ def redirect_to_stage(r):
         return redirect(url_for("tasks_intro"))
     if stage == "tasks":
         return redirect(url_for("task", idx=r["step"]))
+    if stage == "post":
+        return redirect(url_for("post", idx=r["step"]))
     return redirect(url_for("thanks"))
 
 
@@ -392,9 +472,9 @@ def task_total(rid):
 
 def survey_columns():
     cols = []
-    for q in QUESTIONS:
-        cols += answer_codes(q)
-    return cols
+    for q in ALL_QUESTIONS:
+        cols += csv_columns(q)
+    return cols + list(LEGACY_QUESTION_COLUMNS)
 
 
 def export_csv():
@@ -429,23 +509,26 @@ def export_csv():
     out = io.StringIO()
     w = csv.writer(out)
     alt_cols = [f"{L}_{c}" for L in LETTERS for c in attr_codes]
+    task_cols = (["task", "repeat_of_task", "repeat_consistent"] + alt_cols
+                 + ["order", "choice", "choice_position", "shown_at", "answered_at", "dwell_ms"])
     w.writerow(
         ["respondent_id", "stage", "created_at", "consent_at", "consent_version",
          "finished_at", "is_mobile", "design_id"]
-        + q_cols
-        + ["task", "repeat_of_task", "repeat_consistent"]
-        + alt_cols
-        + ["order", "choice", "choice_position", "shown_at", "answered_at", "dwell_ms"]
+        + q_cols + task_cols
     )
 
     for r, profs in parsed:
         ans = answers.get(r["id"], {})
+        q_vals = []
+        for q in ALL_QUESTIONS:
+            q_vals += csv_values(q, ans)
+        q_vals += [ans.get(c, "") for c in LEGACY_QUESTION_COLUMNS]
         base = [r["id"], r["stage"], r["created_at"], r["consent_at"],
                 r["consent_version"], r["finished_at"], r["is_mobile"],
-                r["design_id"]] + [ans.get(c, "") for c in q_cols]
+                r["design_id"]] + q_vals
 
         if r["idx"] is None:
-            w.writerow(base)
+            w.writerow(base + [""] * len(task_cols))
             continue
 
         by_letter = dict(zip(LETTERS, profs))
@@ -478,12 +561,6 @@ def export_csv():
 init_db(app)
 DESIGN_ID, DESIGN_SPEC = ensure_design()
 
-LEVELS = {
-    (attr["code"], lvl["value"]): lvl
-    for attr in DESIGN_SPEC["attributes"]
-    for lvl in attr["levels"]
-}
-
 
 @app.context_processor
 def template_globals():
@@ -498,7 +575,7 @@ def index():
     r = current_respondent()
     if r is not None:
         return redirect_to_stage(r)
-    return render_template("welcome.html", n_tasks=N_TASKS + N_REPEATS)
+    return render_template("welcome.html")
 
 
 @app.post("/start")
@@ -523,44 +600,42 @@ def start():
     return redirect(url_for("survey", idx=0))
 
 
-def render_question(r, idx, answers, error=None, form=None, status=200):
-    """Показ вопроса анкеты. form — то, что человек отправил, чтобы
-    при ошибке не потерять уже отмеченное."""
-    q = QUESTIONS[idx]
-    pos, total = progress(idx, answers)
+# Анкета до заданий (/survey/<idx>) и заключительные вопросы (/post/<idx>)
+# устроены одинаково; различаются списком вопросов, этапом и тем, куда
+# вести после последнего вопроса.
+SECTIONS = {
+    "survey": {"qs": QUESTIONS, "endpoint": "survey", "label": "Вопрос"},
+    "post": {"qs": POST_QUESTIONS, "endpoint": "post",
+             "label": "Заключительные вопросы"},
+}
+
+
+def render_question(stage, idx, answers, error=None, form=None, status=200):
+    """Показ вопроса. form — то, что человек отправил, чтобы при ошибке
+    не потерять уже отмеченное."""
+    sec = SECTIONS[stage]
+    qs = sec["qs"]
+    q = qs[idx]
+    pos, total = progress(qs, idx, answers)
     src = form if form is not None else answers
     ctx = dict(
         question=q, idx=idx, pos=pos, total=total, error=error,
-        has_prev=prev_visible(idx, answers) is not None,
-        journey=journey("survey", pos, total),
+        label=sec["label"], action=url_for(sec["endpoint"], idx=idx),
+        has_prev=prev_visible(qs, idx, answers) is not None,
+        finish=stage == "post" and next_visible(qs, idx + 1, answers) is None,
+        journey=journey(stage, pos, total),
+        other_value=src.get(q["code"] + OTHER_SUFFIX),
     )
-    if is_grid(q):
+    kind = qtype(q)
+    if kind == "grid":
         ctx["selected"] = {row["value"]: src.get(grid_code(q, row)) for row in q["rows"]}
         return render_template("grid.html", **ctx), status
+    if kind == "multi":
+        raw = src.get(q["code"]) or ""
+        ctx["selected"] = set(raw.split(MULTI_SEP)) if raw else set()
+        return render_template("question.html", **ctx), status
     ctx["selected"] = src.get(q["code"])
-    ctx["other_value"] = src.get(q["code"] + OTHER_SUFFIX)
     return render_template("question.html", **ctx), status
-
-
-@app.get("/survey/<int:idx>")
-def survey(idx):
-    r = current_respondent()
-    if r is None:
-        return redirect(url_for("index"))
-    if r["stage"] != "survey":
-        return redirect_to_stage(r)
-    if idx != r["step"]:
-        return redirect(url_for("survey", idx=r["step"]))
-
-    answers = get_answers(r["id"])
-    target = next_visible(idx, answers)
-    if target is None:
-        return finish_survey(r["id"])
-    if target != idx:
-        _set_step(r["id"], target)
-        return redirect(url_for("survey", idx=target))
-
-    return render_question(r, idx, answers)
 
 
 def save_answer(db, rid, code, value):
@@ -572,66 +647,139 @@ def save_answer(db, rid, code, value):
     )
 
 
-@app.post("/survey/<int:idx>")
-def survey_submit(idx):
-    r = current_respondent()
-    if r is None:
-        return redirect(url_for("index"))
-    if r["stage"] != "survey":
-        return redirect_to_stage(r)
-    if idx != r["step"] or idx >= len(QUESTIONS):
-        return redirect(url_for("survey", idx=r["step"]))
+def read_answer(q):
+    """Разбирает форму. Возвращает (что сохранить {код: значение},
+    коды к удалению, текст ошибки или None, введённое для повторного показа)."""
+    code, other_code = q["code"], q["code"] + OTHER_SUFFIX
+    kind = qtype(q)
+    valid = {o["value"] for o in q.get("options", [])}
+    other = other_option(q)
+    other_text = clean_text(request.form.get("other_text"))
 
-    q = QUESTIONS[idx]
-    db = get_db()
+    if kind == "text":
+        text = clean_text(request.form.get("value"), q.get("max_len", OTHER_MAX_LEN))
+        if not text:
+            return None, None, "Заполните поле", {code: text}
+        return {code: text}, [], None, None
 
-    if request.form.get("action") == "back":
-        target = prev_visible(idx, get_answers(r["id"]))
-        if target is not None:
-            _set_step(r["id"], target)
-            return redirect(url_for("survey", idx=target))
-        return redirect(url_for("survey", idx=idx))
-
-    valid = {o["value"] for o in q["options"]}
-
-    if is_grid(q):
+    if kind == "grid":
         values = {grid_code(q, row): request.form.get(grid_code(q, row))
                   for row in q["rows"]}
         if any(v not in valid for v in values.values()):
             form = {k: v for k, v in values.items() if v in valid}
-            return render_question(r, idx, get_answers(r["id"]),
-                                   error="Отметьте вариант в каждой строке",
-                                   form=form, status=400)
-        for code, value in values.items():
-            save_answer(db, r["id"], code, value)
+            return None, None, "Отметьте вариант в каждой строке", form
+        return values, [], None, None
+
+    if kind == "multi":
+        # порядок — как в списке вариантов, независимо от порядка кликов
+        got = set(request.form.getlist("value"))
+        picked = [o["value"] for o in q["options"] if o["value"] in got]
+        form = {code: MULTI_SEP.join(picked), other_code: other_text}
+        if not picked:
+            return None, None, "Выберите хотя бы один вариант", form
+        excl = [o for o in q["options"] if o.get("exclusive") and o["value"] in got]
+        if excl and len(picked) > 1:
+            return None, None, f"Вариант «{excl[0]['label']}» нельзя сочетать с другими", form
+        wants_text = other is not None and other["value"] in got
     else:
         value = request.form.get("value")
-        other_text = clean_other_text(request.form.get("other_text"))
-        form = {q["code"]: value, q["code"] + OTHER_SUFFIX: other_text}
+        form = {code: value, other_code: other_text}
         if value not in valid:
-            return render_question(r, idx, get_answers(r["id"]),
-                                   error="Выберите один из вариантов",
-                                   form=form, status=400)
-        chosen = next(o for o in q["options"] if o["value"] == value)
-        if chosen.get("other") and not other_text:
-            return render_question(r, idx, get_answers(r["id"]),
-                                   error="Уточните ваш вариант в поле ввода",
-                                   form=form, status=400)
-        save_answer(db, r["id"], q["code"], value)
-        other_code = q["code"] + OTHER_SUFFIX
-        if chosen.get("other"):
-            save_answer(db, r["id"], other_code, other_text)
-        else:
-            db.execute("DELETE FROM survey_answer WHERE respondent_id = ? "
-                       "AND question_code = ?", (r["id"], other_code))
-    db.commit()
+            return None, None, "Выберите один из вариантов", form
+        picked = [value]
+        wants_text = other is not None and value == other["value"]
 
-    answers = prune_hidden_answers(r["id"])
-    target = next_visible(idx + 1, answers)
+    if wants_text and not other_text:
+        return None, None, "Уточните ваш вариант в поле ввода", form
+    save = {code: MULTI_SEP.join(picked)}
+    if wants_text:
+        save[other_code] = other_text
+    return save, ([] if wants_text else [other_code]), None, None
+
+
+def show_question(stage, idx):
+    """GET-обработчик для анкеты и заключительных вопросов."""
+    r = current_respondent()
+    if r is None:
+        return redirect(url_for("index"))
+    if r["stage"] != stage:
+        return redirect_to_stage(r)
+    sec = SECTIONS[stage]
+    if idx != r["step"]:
+        return redirect(url_for(sec["endpoint"], idx=r["step"]))
+
+    answers = get_answers(r["id"])
+    target = visible_step(sec["qs"], idx, answers)
     if target is None:
-        return finish_survey(r["id"])
+        return finish_survey(r["id"]) if stage == "survey" else finish_all(r["id"])
+    if target != idx:
+        _set_step(r["id"], target)
+        return redirect(url_for(sec["endpoint"], idx=target))
+    return render_question(stage, idx, answers)
+
+
+def submit_question(stage, idx):
+    """POST-обработчик для анкеты и заключительных вопросов."""
+    db = get_db()
+    db.execute("BEGIN IMMEDIATE")
+    r = current_respondent()
+    if r is None:
+        return redirect(url_for("index"))
+    if r["stage"] != stage:
+        return redirect_to_stage(r)
+    sec = SECTIONS[stage]
+    qs = sec["qs"]
+    if idx != r["step"] or idx >= len(qs):
+        return redirect(url_for(sec["endpoint"], idx=r["step"]))
+
+    answers = get_answers(r["id"])
+    # «Назад» — просто перемещаемся, ничего не записывая.
+    # Из заключительных вопросов в задания не возвращаем: выбор там сделан.
+    if request.form.get("action") == "back":
+        target = prev_visible(qs, idx, answers)
+        if target is not None:
+            _set_step(r["id"], target)
+            return redirect(url_for(sec["endpoint"], idx=target))
+        return redirect(url_for(sec["endpoint"], idx=idx))
+
+    if visible_step(qs, idx, answers) != idx:
+        return redirect(url_for(sec["endpoint"], idx=idx))
+    save, drop, error, form = read_answer(qs[idx])
+    if error:
+        return render_question(stage, idx, answers, error=error, form=form, status=400)
+
+    for code, value in save.items():
+        save_answer(db, r["id"], code, value)
+    for code in drop:
+        db.execute("DELETE FROM survey_answer WHERE respondent_id = ? "
+                   "AND question_code = ?", (r["id"], code))
+    # ответ мог включить пропуск — убираем осиротевшие ответы
+    answers = prune_hidden_answers(r["id"])
+    target = next_visible(qs, idx + 1, answers)
+    if target is None:
+        return finish_survey(r["id"]) if stage == "survey" else finish_all(r["id"])
     _set_step(r["id"], target)
-    return redirect(url_for("survey", idx=target))
+    return redirect(url_for(sec["endpoint"], idx=target))
+
+
+@app.get("/survey/<int:idx>")
+def survey(idx):
+    return show_question("survey", idx)
+
+
+@app.post("/survey/<int:idx>")
+def survey_submit(idx):
+    return submit_question("survey", idx)
+
+
+@app.get("/post/<int:idx>")
+def post(idx):
+    return show_question("post", idx)
+
+
+@app.post("/post/<int:idx>")
+def post_submit(idx):
+    return submit_question("post", idx)
 
 
 @app.route("/tasks/intro", methods=["GET", "POST"])
@@ -644,7 +792,7 @@ def tasks_intro():
 
     if request.method == "POST":
         if request.form.get("action") == "back":
-            target = prev_visible(len(QUESTIONS), get_answers(r["id"]))
+            target = prev_visible(QUESTIONS, len(QUESTIONS), get_answers(r["id"]))
             if target is not None:
                 _set_step(r["id"], target, stage="survey")
                 return redirect(url_for("survey", idx=target))
@@ -652,23 +800,26 @@ def tasks_intro():
         _set_step(r["id"], 1)
         return redirect(url_for("tasks_example"))
 
+    attributes = task_attributes(r["design_id"])
+    scenario = LEGACY_SCENARIO if legacy_task_design(attributes) else SCENARIO
     return render_template("task_intro.html", total=task_total(r["id"]),
-                           attributes=DESIGN_SPEC["attributes"],
-                           scenario=SCENARIO, journey=journey("intro", 1))
+                           attributes=attributes, scenario=scenario,
+                           journey=journey("intro", 1))
 
 
-def example_table():
+def example_table(attributes):
     """Если кода нет в текущих характеристиках, берётся первый уровень,
     чтобы пример не ломался после правок json."""
     cols = []
     for src in EXAMPLE_SET:
         prof = {}
-        for attr in DESIGN_SPEC["attributes"]:
+        for attr in attributes:
             codes = [l["value"] for l in attr["levels"]]
-            v = src.get(attr["code"])
+            code = attr["code"]
+            v = src.get("speed" if code == "time_saving" else code)
             prof[attr["code"]] = v if v in codes else codes[0]
         cols.append(prof)
-    return build_table(cols)
+    return build_table(cols, attributes)
 
 
 @app.route("/tasks/example", methods=["GET", "POST"])
@@ -686,8 +837,11 @@ def tasks_example():
         _set_step(r["id"], 0, stage="tasks")
         return redirect(url_for("task", idx=0))
 
-    return render_template("task_example.html", rows=example_table(),
-                           scenario=SCENARIO_SHORT, journey=journey("intro", 2))
+    attributes = task_attributes(r["design_id"])
+    scenario = LEGACY_SCENARIO_SHORT if legacy_task_design(attributes) else None
+    return render_template("task_example.html", rows=example_table(attributes),
+                           question=TASK_QUESTION, legacy_scenario=scenario,
+                           journey=journey("intro", 2))
 
 
 @app.get("/tasks")
@@ -698,11 +852,15 @@ def tasks_entry():
     return redirect_to_stage(r)
 
 
-def render_task(row, idx, total, error=None, status=200):
+def render_task(row, idx, total, design_id, error=None, status=200):
+    attributes = task_attributes(design_id)
+    legacy = legacy_task_design(attributes)
     return render_template(
-        "task.html", rows=build_table(task_columns(row)),
+        "task.html", rows=build_table(task_columns(row), attributes),
         idx=idx, pos=idx + 1, total=total, error=error,
-        scenario=SCENARIO_SHORT, journey=journey("tasks", idx + 1, total),
+        question=LEGACY_TASK_QUESTION if legacy else TASK_QUESTION,
+        legacy_scenario=LEGACY_SCENARIO_SHORT if legacy else None,
+        journey=journey("tasks", idx + 1, total),
     ), status
 
 
@@ -720,17 +878,20 @@ def task(idx):
     row = db.execute("SELECT * FROM task WHERE respondent_id = ? AND idx = ?",
                      (r["id"], idx)).fetchone()
     if row is None:
-        return finish_all(r["id"])
+        return finish_tasks(r["id"])
 
     if row["shown_at"] is None:
-        db.execute("UPDATE task SET shown_at = ? WHERE id = ?", (now(), row["id"]))
+        db.execute("UPDATE task SET shown_at = ? WHERE id = ? AND shown_at IS NULL",
+                   (now(), row["id"]))
         db.commit()
 
-    return render_task(row, idx, task_total(r["id"]))
+    return render_task(row, idx, task_total(r["id"]), r["design_id"])
 
 
 @app.post("/task/<int:idx>")
 def task_submit(idx):
+    db = get_db()
+    db.execute("BEGIN IMMEDIATE")
     r = current_respondent()
     if r is None:
         return redirect(url_for("index"))
@@ -739,11 +900,10 @@ def task_submit(idx):
     if idx != r["step"]:
         return redirect(url_for("task", idx=r["step"]))
 
-    db = get_db()
     row = db.execute("SELECT * FROM task WHERE respondent_id = ? AND idx = ?",
                      (r["id"], idx)).fetchone()
     if row is None:
-        return finish_all(r["id"])
+        return finish_tasks(r["id"])
     total = task_total(r["id"])
 
     # форма присылает номер колонки на экране (1, 2, 3),
@@ -753,8 +913,8 @@ def task_submit(idx):
     except ValueError:
         col = 0
     if not 1 <= col <= N_ALTS:
-        return render_task(row, idx, total, error="Выберите один из сервисов",
-                           status=400)
+        return render_task(row, idx, total, r["design_id"],
+                           error="Выберите один из сервисов", status=400)
     choice = row["display_order"][col - 1]
 
     # активное время из браузера: пока вкладка в фоне, отсчёт стоит
@@ -766,10 +926,9 @@ def task_submit(idx):
 
     db.execute("UPDATE task SET choice = ?, answered_at = ?, dwell_ms = ? WHERE id = ?",
                (choice, now(), dwell, row["id"]))
-    db.commit()
 
     if idx + 1 >= total:
-        return finish_all(r["id"])
+        return finish_tasks(r["id"])
     _set_step(r["id"], idx + 1)
     return redirect(url_for("task", idx=idx + 1))
 
@@ -807,8 +966,16 @@ def results():
         abort(404)
     if not is_admin():
         return render_template("admin_login.html")
-    stats = admin.compute(get_db(), QUESTIONS, DESIGN_SPEC["attributes"],
-                          LETTERS, COLUMN_LABELS)
+    db = get_db()
+    attributes = {a["code"]: a for a in DESIGN_SPEC["attributes"]}
+    designs = db.execute(
+        """SELECT DISTINCT r.design_id FROM respondent r
+           JOIN task t ON t.respondent_id = r.id WHERE t.choice IS NOT NULL"""
+    )
+    for (design_id,) in designs:
+        for attr in task_attributes(design_id):
+            attributes.setdefault(attr["code"], attr)
+    stats = admin.compute(db, ALL_QUESTIONS, list(attributes.values()), LETTERS, COLUMN_LABELS)
     return render_template("admin.html", s=stats)
 
 

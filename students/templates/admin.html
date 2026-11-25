@@ -126,10 +126,8 @@
         </div>
     </section>
 
-    {# ───────── анкета ───────── #}
-    <h2 class="section">Анкета</h2>
-    <div class="grid-2">
-        {% for q in s.survey %}
+    {# ───────── анкета и заключительные вопросы ───────── #}
+    {% macro qcard(q) %}
         {% if q.grid %}
         <section class="card wide">
             <h3>{{ q.text }}</h3>
@@ -150,10 +148,18 @@
                 {% for l in q.legend %}<li><span class="sw g{{ loop.index0 }}"></span>{{ l }}</li>{% endfor %}
             </ul>
         </section>
-        {% else %}
+        {% elif q.texts is defined %}
         <section class="card">
             <h3>{{ q.text }}</h3>
             <div class="muted small">Ответили: {{ q.n }}</div>
+            <ul class="texts">
+                {% for t in q.texts %}<li><span>{{ t[0] }}</span><b>{{ t[1] }}</b></li>{% endfor %}
+            </ul>
+        </section>
+        {% else %}
+        <section class="card">
+            <h3>{{ q.text }}</h3>
+            <div class="muted small">Ответили: {{ q.n }}{% if q.multi %} · можно было выбрать несколько, доля — от ответивших{% endif %}</div>
             <div class="bars">
                 {% for b in q.bars %}
                 <div class="bar-row tip" data-tip="{{ b.n }} ({{ b.pct }}%)">
@@ -168,8 +174,19 @@
             {% endif %}
         </section>
         {% endif %}
-        {% endfor %}
+    {% endmacro %}
+
+    <h2 class="section">Анкета</h2>
+    <div class="grid-2">
+        {% for q in s.survey %}{{ qcard(q) }}{% endfor %}
     </div>
+
+    {% if s.post %}
+    <h2 class="section">Заключительные вопросы</h2>
+    <div class="grid-2">
+        {% for q in s.post %}{{ qcard(q) }}{% endfor %}
+    </div>
+    {% endif %}
 
     {# ───────── респонденты ───────── #}
     <h2 class="section" id="respondents">Респонденты</h2>

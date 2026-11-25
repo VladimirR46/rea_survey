@@ -187,53 +187,8 @@ h1, h2 { line-height: 1.25; letter-spacing: -0.01em; }
 .nav .btn-primary { margin-left: auto; min-width: 180px; }
 .nav .btn-ghost { order: -1; }
 
-/* ───────── приветствие ───────── */
-.is-welcome .wrap { max-width: 1080px; }
-.hero {
-    display: grid; grid-template-columns: 1.25fr .75fr; gap: 40px; align-items: center;
-    padding: 30px 0 38px;
-}
-.pill {
-    display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px 7px 10px;
-    border-radius: 999px; background: #fff; box-shadow: var(--shadow);
-    font-size: 14px; font-weight: 700; color: var(--accent-ink);
-}
-.lead { font-size: 19px; color: #3f3c5c; margin: 0 0 22px; max-width: 34em; }
-.meta { display: flex; flex-wrap: wrap; gap: 10px; list-style: none; margin: 0; padding: 0; }
-.meta li {
-    display: inline-flex; align-items: center; gap: 8px; padding: 9px 14px;
-    border-radius: 12px; background: rgba(255, 255, 255, .7); border: 1px solid var(--line);
-    font-size: 15px; font-weight: 600;
-}
-.meta .ico { color: var(--accent); }
-
-.hero-art { position: relative; height: 300px; }
-.mini {
-    position: absolute; top: 30px; width: 46%; padding: 14px; border-radius: 18px;
-    background: #fff; border: 1.5px solid var(--line); box-shadow: var(--shadow);
-    animation: bob 6s ease-in-out infinite;
-}
-.mini i { display: block; height: 9px; border-radius: 5px; background: #ece9f6; margin-top: 11px; }
-.mini-1 { left: 0; transform: rotate(-7deg); animation-delay: -1s; }
-.mini-3 { right: 0; transform: rotate(7deg); animation-delay: -3s; }
-.mini-2 { left: 27%; top: 6px; z-index: 2; border-color: var(--accent); animation-delay: -2s; box-shadow: var(--shadow-lift); }
-.mini-2 i { background: #e4dcff; }
-.mini-head { display: flex; justify-content: space-between; align-items: center; }
-.mini-letter {
-    display: grid; place-items: center; width: 30px; height: 30px; border-radius: 10px;
-    background: var(--accent-soft); color: var(--accent-ink);
-    font-family: "Unbounded", sans-serif; font-weight: 700; font-size: 14px;
-}
-.mini-check { display: none; }
-.mini.is-picked .mini-letter { background: var(--grad); color: #fff; }
-.mini.is-picked .mini-check {
-    display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%;
-    background: #22c08a; color: #fff;
-}
-.mini-check .ico { width: 15px; height: 15px; stroke-width: 2.6; }
-@keyframes bob { 50% { translate: 0 -8px; } }
-
-.consent h2 { font-size: 22px; margin: 0 0 14px; }
+/* ───────── согласие ───────── */
+.is-welcome .wrap { max-width: 820px; }
 .consent .prose { color: #3f3c5c; font-size: 16px; line-height: 1.65; margin-bottom: 24px; }
 
 /* ───────── вопрос ───────── */
@@ -268,8 +223,6 @@ h1, h2 { line-height: 1.25; letter-spacing: -0.01em; }
 .opt:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
 .opt:has(input:checked) .opt-key { background: var(--accent); border-color: var(--accent); color: #fff; }
 .opt:has(input:checked) .opt-check { transform: scale(1); }
-.opt.is-pop { animation: pop .32s ease; }
-@keyframes pop { 40% { transform: scale(.98); } 100% { transform: scale(1); } }
 
 .input {
     width: 100%; padding: 13px 16px; border-radius: 14px; border: 1.5px solid var(--line-strong);
@@ -277,7 +230,20 @@ h1, h2 { line-height: 1.25; letter-spacing: -0.01em; }
 }
 .input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 4px rgba(106, 76, 255, .15); }
 .other-input { display: none; margin-top: 8px; }
-.opt-other:has(input[type="radio"]:checked) .other-input { display: block; animation: rise .3s both; }
+.opt-other:has(.opt input:checked) .other-input { display: block; animation: rise .3s both; }
+.input-lg { padding: 16px 18px; font-size: 18px; border-radius: 16px; }
+
+/* множественный выбор: квадратные отметки, на широком экране — две колонки */
+.opts-multi .opt-key { border-radius: 8px; }
+.opts-multi .opt-check { border-radius: 8px; }
+@media (min-width: 761px) {
+    .opts-multi { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; }
+    .opts-multi .opt { padding: 11px 14px; gap: 12px; }
+    .opts-multi .opt-key { width: 26px; height: 26px; font-size: 13px; }
+}
+/* исключающий вариант («Не применяю») — во всю ширину, отдельно от остальных */
+.opts-multi .opt-excl { grid-column: 1 / -1; border-style: dashed; }
+.opts-multi .opt-other { grid-column: 1 / -1; }
 
 .kbd-tip { margin: 18px 0 0; text-align: center; font-size: 13px; color: var(--muted); }
 @media (hover: none) { .kbd-tip { display: none; } }
@@ -502,8 +468,6 @@ h1, h2 { line-height: 1.25; letter-spacing: -0.01em; }
 
 /* ───────── планшет и телефон ───────── */
 @media (max-width: 900px) {
-    .hero { grid-template-columns: 1fr; gap: 10px; padding-top: 10px; }
-    .hero-art { height: 190px; max-width: 380px; width: 100%; margin: 0 auto; }
     .howto { grid-template-columns: 1fr; }
     .step-name { display: none; }
     .steps li.is-now .step-name { display: inline; }
@@ -600,4 +564,21 @@ h1, h2 { line-height: 1.25; letter-spacing: -0.01em; }
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
 }
-.nw { white-space: nowrap; }
+
+/* множественный выбор на телефоне — плотнее, список длинный */
+@media (max-width: 760px) {
+    .opts-multi { gap: 8px; }
+    .opts-multi .opt { padding: 10px 14px; }
+}
+
+/* шапка на узком экране: этапы не переносятся */
+.steps li { white-space: nowrap; }
+@media (max-width: 760px) {
+    .top-in { padding: 10px 14px; gap: 10px; }
+    .brand { font-size: 12px; gap: 8px; }
+    .brand-mark { width: 30px; height: 30px; border-radius: 10px; }
+    .steps { gap: 2px; }
+}
+@media (max-width: 400px) {
+    .steps li.is-done { display: none; }
+}

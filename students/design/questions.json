@@ -1,5 +1,5 @@
 {
-  "version": "v1",
+  "version": "v2",
   "questions": [
     {
       "code": "edu_level",
@@ -25,18 +25,11 @@
       ]
     },
     {
-      "code": "field",
-      "text": "К какой области относится ваше направление подготовки?",
-      "options": [
-        {"value": "economics", "label": "Экономика, финансы, учёт"},
-        {"value": "management", "label": "Менеджмент и управление", "hint": "в том числе государственное и муниципальное управление, управление персоналом"},
-        {"value": "marketing", "label": "Маркетинг, реклама, торговля, логистика"},
-        {"value": "it", "label": "Информационные технологии и анализ данных", "hint": "в том числе бизнес-информатика, прикладная математика"},
-        {"value": "law", "label": "Юриспруденция"},
-        {"value": "humanities", "label": "Гуманитарные и социальные науки", "hint": "психология, социология, лингвистика, философия и др."},
-        {"value": "tech", "label": "Технологии и товароведение", "hint": "в том числе пищевые технологии, гостиничное дело, туризм"},
-        {"value": "other", "label": "Другое", "other": true, "other_placeholder": "Укажите направление"}
-      ]
+      "code": "faculty",
+      "type": "text",
+      "text": "Укажите свой факультет",
+      "placeholder": "Название факультета или высшей школы",
+      "max_len": 150
     },
     {
       "code": "gender",
@@ -47,21 +40,22 @@
       ]
     },
     {
-      "code": "llm_duration",
-      "text": "Как давно вы пользуетесь ЛЛМ-сервисами?",
-      "hint": "ЛЛМ-сервисы (на основе больших языковых моделей) — это чат-помощники, которые отвечают на вопросы, объясняют материал и пишут тексты: ChatGPT, GigaChat, Алиса AI, DeepSeek и другие.",
+      "code": "ai_freq",
+      "text": "Как часто вы использовали ИИ-инструменты за последние 3 месяца?",
+      "hint": "ИИ-инструменты — это, например, чат-помощники на основе больших языковых моделей (ЛЛМ): ChatGPT, GigaChat, Алиса AI, DeepSeek и другие, а также сервисы для создания презентаций, изображений и видео.",
       "options": [
-        {"value": "never", "label": "Не пользуюсь"},
-        {"value": "lt6m", "label": "Менее полугода"},
-        {"value": "6_12m", "label": "От полугода до года"},
-        {"value": "1_2y", "label": "От 1 до 2 лет"},
-        {"value": "gt2y", "label": "Более 2 лет"}
+        {"value": "never", "label": "Ни разу"},
+        {"value": "monthly", "label": "Редко, несколько раз в месяц"},
+        {"value": "weekly", "label": "Раз в неделю"},
+        {"value": "2_3_week", "label": "2–3 раза в неделю"},
+        {"value": "daily", "label": "Ежедневно"},
+        {"value": "many_daily", "label": "Несколько раз в день"}
       ]
     },
     {
       "code": "study_freq",
       "text": "Как часто вы используете ЛЛМ-сервисы для учёбы?",
-      "skip_if": {"question": "llm_duration", "value": "never"},
+      "skip_if": {"question": "ai_freq", "value": "never"},
       "options": [
         {"value": "never", "label": "Не использую для учёбы"},
         {"value": "rarely", "label": "Реже раза в месяц"},
@@ -73,7 +67,7 @@
     {
       "code": "paid",
       "text": "Платили ли вы за подписку или доступ к ЛЛМ-сервису?",
-      "skip_if": {"question": "llm_duration", "value": "never"},
+      "skip_if": {"question": "ai_freq", "value": "never"},
       "options": [
         {"value": "now", "label": "Да, сейчас пользуюсь платной подпиской"},
         {"value": "past", "label": "Да, раньше, но сейчас нет"},
@@ -103,7 +97,7 @@
     {
       "code": "main_service",
       "text": "Каким ЛЛМ-сервисом вы пользуетесь чаще всего?",
-      "skip_if": {"question": "llm_duration", "value": "never"},
+      "skip_if": {"question": "ai_freq", "value": "never"},
       "options": [
         {"value": "gigachat", "label": "GigaChat"},
         {"value": "alice", "label": "Алиса AI"},
@@ -111,6 +105,113 @@
         {"value": "claude", "label": "Claude"},
         {"value": "deepseek", "label": "DeepSeek"},
         {"value": "other", "label": "Другим сервисом", "other": true, "other_placeholder": "Каким именно"}
+      ]
+    },
+    {
+      "code": "ai_disclosure",
+      "text": "Считаете ли вы, что использование ИИ должно указываться при подготовке курсовой работы, ВКР, статей, рефератов и других работ?",
+      "hint": "Например, как источник или соавтор.",
+      "options": [
+        {"value": "yes", "label": "Да"},
+        {"value": "no", "label": "Нет"},
+        {"value": "unsure", "label": "Затрудняюсь ответить"},
+        {"value": "other", "label": "Другое", "other": true, "other_placeholder": "Ваш вариант"}
+      ]
+    },
+
+    {
+      "code": "tools_text",
+      "type": "multi",
+      "after_tasks": true,
+      "text": "Если вы пользуетесь ИИ-инструментами для работы с текстами (поиск, анализ, написание, редактирование, перевод), то какие платформы или сервисы используете?",
+      "hint": "Можно выбрать несколько вариантов.",
+      "options": [
+        {"value": "chatgpt", "label": "ChatGPT", "hint": "OpenAI"},
+        {"value": "deepseek", "label": "DeepSeek"},
+        {"value": "alice", "label": "Алиса", "hint": "YandexGPT"},
+        {"value": "gigachat", "label": "GigaChat", "hint": "Сбер"},
+        {"value": "gemini", "label": "Gemini", "hint": "Google"},
+        {"value": "claude", "label": "Claude", "hint": "Anthropic"},
+        {"value": "copilot", "label": "Microsoft Copilot"},
+        {"value": "qwen", "label": "Qwen", "hint": "Alibaba"},
+        {"value": "grok", "label": "Grok", "hint": "xAI"},
+        {"value": "perplexity", "label": "Perplexity"},
+        {"value": "consensus", "label": "Consensus"},
+        {"value": "elicit", "label": "Elicit"},
+        {"value": "other", "label": "Другое", "other": true, "other_placeholder": "Какие именно"},
+        {"value": "none", "label": "Не пользуюсь такими инструментами", "exclusive": true}
+      ]
+    },
+    {
+      "code": "tools_slides",
+      "type": "multi",
+      "after_tasks": true,
+      "text": "Если вы пользуетесь ИИ-инструментами для создания презентаций, то какие платформы или сервисы используете?",
+      "hint": "Можно выбрать несколько вариантов.",
+      "options": [
+        {"value": "gamma", "label": "Gamma"},
+        {"value": "beautiful", "label": "Beautiful.ai"},
+        {"value": "genspark", "label": "Genspark AI Slides"},
+        {"value": "pitch", "label": "Pitch"},
+        {"value": "chatgpt", "label": "ChatGPT", "hint": "OpenAI"},
+        {"value": "claude", "label": "Claude", "hint": "Anthropic"},
+        {"value": "office", "label": "ИИ в PowerPoint или Google Slides"},
+        {"value": "other", "label": "Другое", "other": true, "other_placeholder": "Какие именно"},
+        {"value": "none", "label": "Не пользуюсь такими инструментами", "exclusive": true}
+      ]
+    },
+    {
+      "code": "tools_media",
+      "type": "multi",
+      "after_tasks": true,
+      "text": "Если вы пользуетесь ИИ-инструментами для создания иллюстраций, изображений или видео, то какие платформы или сервисы используете?",
+      "hint": "Можно выбрать несколько вариантов.",
+      "options": [
+        {"value": "midjourney", "label": "Midjourney"},
+        {"value": "chatgpt", "label": "ChatGPT", "hint": "OpenAI"},
+        {"value": "gemini", "label": "Gemini", "hint": "Google, Nano Banana"},
+        {"value": "kandinsky", "label": "Kandinsky", "hint": "Сбер"},
+        {"value": "shedevrum", "label": "Шедеврум", "hint": "Яндекс"},
+        {"value": "sd", "label": "Stable Diffusion"},
+        {"value": "flux", "label": "Flux"},
+        {"value": "sora", "label": "Sora", "hint": "OpenAI"},
+        {"value": "veo", "label": "Veo", "hint": "Google"},
+        {"value": "runway", "label": "Runway"},
+        {"value": "kling", "label": "Kling"},
+        {"value": "other", "label": "Другое", "other": true, "other_placeholder": "Какие именно"},
+        {"value": "none", "label": "Не пользуюсь такими инструментами", "exclusive": true}
+      ]
+    },
+    {
+      "code": "study_uses",
+      "type": "multi",
+      "after_tasks": true,
+      "text": "В каких видах учебной деятельности вы применяете ИИ?",
+      "hint": "Можно выбрать несколько вариантов.",
+      "options": [
+        {"value": "notes", "label": "Подготовка конспектов"},
+        {"value": "grammar", "label": "Проверка грамматики и стиля написания текстов"},
+        {"value": "exams", "label": "Подготовка к экзаменам"},
+        {"value": "ideas", "label": "Генерирование идей"},
+        {"value": "problems", "label": "Решение задач", "hint": "математических, статистических и др."},
+        {"value": "essays", "label": "Подготовка текстов, написание рефератов"},
+        {"value": "slides", "label": "Подготовка презентаций"},
+        {"value": "code", "label": "Написание, отладка и оптимизация кода"},
+        {"value": "translation", "label": "Перевод и работа с иностранными источниками"},
+        {"value": "diagrams", "label": "Создание архитектур, диаграмм и тестовых данных"},
+        {"value": "none", "label": "Не применяю", "exclusive": true},
+        {"value": "other", "label": "Другое", "other": true, "other_placeholder": "Что именно"}
+      ]
+    },
+    {
+      "code": "ai_trust",
+      "after_tasks": true,
+      "text": "Доверяете ли вы результатам, сгенерированным ИИ, при использовании его в качестве помощника в учёбе?",
+      "options": [
+        {"value": "trust_check", "label": "Доверяю, но проверяю", "hint": "когда тема сложная или не моя область"},
+        {"value": "trust_nocheck", "label": "Доверяю и не проверяю", "hint": "обычно мне достаточно своей компетенции, чтобы оценить ответ"},
+        {"value": "distrust_check", "label": "Не доверяю, поэтому проверяю", "hint": "ИИ может уверенно выдать неточность — нужен факт-чекинг"},
+        {"value": "not_use", "label": "Не использую"}
       ]
     }
   ]

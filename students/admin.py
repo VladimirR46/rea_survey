@@ -17,6 +17,7 @@ STAGE_LABELS = {
     "survey": "Анкета",
     "intro": "Инструкция",
     "tasks": "Задания",
+    "post": "Заключительные",
     "done": "Завершил",
     "withdrawn": "Отказался",
 }
@@ -164,7 +165,7 @@ def compute(db, questions, attributes, letters="ABC", column_labels=("1", "2", "
     kpi = {
         "total": total,
         "done": done,
-        "in_progress": sum(stage_n.get(s, 0) for s in ("survey", "intro", "tasks")),
+        "in_progress": sum(stage_n.get(s, 0) for s in ("survey", "intro", "tasks", "post")),
         "completion": _pct(done, total),
         "median_duration": fmt_duration(statistics.median(durations)) if durations else "—",
         "mobile": _pct(mobile, total),
@@ -172,12 +173,14 @@ def compute(db, questions, attributes, letters="ABC", column_labels=("1", "2", "
     }
 
     # ── воронка ──
-    after_survey = sum(stage_n.get(s, 0) for s in ("intro", "tasks", "done"))
-    in_tasks = sum(stage_n.get(s, 0) for s in ("tasks", "done"))
+    after_survey = sum(stage_n.get(s, 0) for s in ("intro", "tasks", "post", "done"))
+    in_tasks = sum(stage_n.get(s, 0) for s in ("tasks", "post", "done"))
+    after_tasks = sum(stage_n.get(s, 0) for s in ("post", "done"))
     funnel = [
         {"label": "Дали согласие", "n": total},
         {"label": "Ответили на анкету", "n": after_survey},
         {"label": "Перешли к заданиям", "n": in_tasks},
+        {"label": "Прошли все ситуации", "n": after_tasks},
         {"label": "Завершили опрос", "n": done},
     ]
     for f in funnel:
@@ -229,10 +232,38 @@ def compute(db, questions, attributes, letters="ABC", column_labels=("1", "2", "
                           "share": _pct(chosen, shown)})
         levels.append({"name": a["name"], "lv": items})
 
-    # ── анкета ──
-    survey = []
+    # ── анкета и заключительные вопросы ──
+    survey, post = [], []
     for q in questions:
-        if q.get("type") == "grid":
+        dest = post if q.get("after_tasks") else survey
+        kind = q.get("type", "single")
+        others = sorted({a[q["code"] + "_other"] for a in answers.values()
+                         if a.get(q["code"] + "_other")})
+        if kind == "text":
+            # свободный ввод: одинаковые ответы без учёта регистра — вместе
+            groups = {}
+            for a in answers.values():
+                v = a.get(q["code"])
+                if v:
+                    key = v.strip().lower()
+                    groups.setdefault(key, [v, 0])[1] += 1
+            texts = sorted(groups.values(), key=lambda g: (-g[1], g[0].lower()))
+            dest.append({"text": q["text"], "texts": texts,
+                         "n": sum(g[1] for g in texts)})
+            continue
+        if kind == "multi":
+            # доля — от ответивших на вопрос, сумма может быть больше 100%
+            picked = [set(a[q["code"]].split(";")) for a in answers.values()
+                      if a.get(q["code"])]
+            n = len(picked)
+            counts = [sum(1 for p in picked if o["value"] in p) for o in q["options"]]
+            top = max(counts + [1])
+            bars = [{"label": o["label"], "n": c, "pct": _pct(c, n),
+                     "w": round(100 * c / top, 1)} for o, c in zip(q["options"], counts)]
+            dest.append({"text": q["text"], "bars": bars, "n": n, "others": others,
+                         "multi": True})
+            continue
+        if kind == "grid":
             # вопрос-таблица: по строке на бренд, сегменты — варианты ответа
             grid = []
             for row in q["rows"]:
@@ -243,16 +274,14 @@ def compute(db, questions, attributes, letters="ABC", column_labels=("1", "2", "
                 grid.append({"label": row["label"], "n": n, "segs": [
                     {"k": i, "label": o["label"], "n": c, "pct": _pct(c, n)}
                     for i, (o, c) in enumerate(zip(q["options"], counts))]})
-            survey.append({"text": q["text"], "grid": grid, "wide": True,
+            dest.append({"text": q["text"], "grid": grid, "wide": True,
                            "legend": [o["label"] for o in q["options"]],
                            "n": max([g["n"] for g in grid] + [0])})
             continue
         items = [(o["label"], sum(1 for a in answers.values() if a.get(q["code"]) == o["value"]))
                  for o in q["options"]]
         bars, n = _bars(items)
-        others = sorted({a[q["code"] + "_other"] for a in answers.values()
-                         if a.get(q["code"] + "_other")})
-        survey.append({"text": q["text"], "bars": bars, "n": n, "others": others})
+        dest.append({"text": q["text"], "bars": bars, "n": n, "others": others})
 
     return {
         "kpi": kpi,
@@ -264,6 +293,7 @@ def compute(db, questions, attributes, letters="ABC", column_labels=("1", "2", "
         "repeat": {"ok": rep_ok, "total": rep_total, "pct": _pct(rep_ok, rep_total)},
         "levels": levels,
         "survey": survey,
+        "post": post,
         "rows": rows,
         "updated": datetime.now(MSK).strftime("%d.%m.%Y %H:%M"),
     }
