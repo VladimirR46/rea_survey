@@ -17,7 +17,15 @@
     {% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
 
     <form method="post" action="{{ action }}" class="q-form" id="q-form">
-        {% if question.type == "text" %}
+        {% if question.type == "select" %}
+            {% set option_values = question.options|map(attribute="value")|list %}
+            <select name="value" class="input input-lg" required aria-label="{{ question.text }}">
+                <option value="" disabled{% if selected not in option_values %} selected{% endif %}>{{ question.placeholder }}</option>
+                {% for opt in question.options %}
+                <option value="{{ opt.value }}"{% if selected == opt.value %} selected{% endif %}>{{ opt.label }}</option>
+                {% endfor %}
+            </select>
+        {% elif question.type == "text" %}
             <input type="text" name="value" class="input input-lg" required autofocus
                    maxlength="{{ question.max_len or other_max }}"
                    value="{{ selected or '' }}"
@@ -67,7 +75,7 @@
             {% endif %}
         </div>
     </form>
-    {% if question.type != "text" and question.options|length <= 9 %}
+    {% if question.type not in ("text", "select") and question.options|length <= 9 %}
     <p class="kbd-tip">Можно отвечать с клавиатуры: цифра — {{ "отметить" if multi else "выбрать" }} вариант, Enter — {{ "завершить опрос" if finish else "далее" }}</p>
     {% endif %}
 </section>

@@ -23,8 +23,8 @@ services:
       SECRET_KEY: ${SECRET_KEY:-dev-only-not-for-production}
       SESSION_DAYS: 14
       DESIGN_MODE: individual
-      # 10 уникальных ситуаций + 2 повтора в конце = 12
-      N_TASKS: 10
+      # 13 уникальных ситуаций + 2 повтора в конце = 15
+      N_TASKS: 13
       N_REPEATS: 2
       DESIGN_SEED: 20261109
       # Ключ панели /students/results. Задаётся в .env:

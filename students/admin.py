@@ -1,5 +1,4 @@
-"""Панель исследователя (/results): сводная статистика и операции с базой.
-Опрос студентов: в каждом задании три сервиса.
+"""Панель исследователя (/results) со статистикой текущего опроса студентов.
 
 Здесь только чтение и подсчёты; маршруты и проверка ключа — в app.py.
 """
@@ -68,16 +67,26 @@ def _bars(items):
              "w": round(100 * n / top, 1)} for label, n in items], total
 
 
-def compute(db, questions, attributes, letters="ABC", column_labels=("1", "2", "3")):
+def compute(db, questions, attributes, letters, column_labels, design_id):
     respondents = db.execute(
-        "SELECT * FROM respondent ORDER BY created_at DESC").fetchall()
+        "SELECT * FROM respondent WHERE design_id = ? ORDER BY created_at DESC",
+        (design_id,),
+    ).fetchall()
 
     answers = {}
-    for a in db.execute("SELECT respondent_id, question_code, value FROM survey_answer"):
+    for a in db.execute(
+        """SELECT a.respondent_id, a.question_code, a.value FROM survey_answer a
+           JOIN respondent r ON r.id = a.respondent_id WHERE r.design_id = ?""",
+        (design_id,),
+    ):
         answers.setdefault(a["respondent_id"], {})[a["question_code"]] = a["value"]
 
     tasks = {}
-    for t in db.execute("SELECT * FROM task ORDER BY respondent_id, idx"):
+    for t in db.execute(
+        """SELECT t.* FROM task t JOIN respondent r ON r.id = t.respondent_id
+           WHERE r.design_id = ? ORDER BY t.respondent_id, t.idx""",
+        (design_id,),
+    ):
         tasks.setdefault(t["respondent_id"], []).append(t)
 
     labels = {(a["code"], l["value"]): l.get("label", l["value"])
@@ -211,12 +220,12 @@ def compute(db, questions, attributes, letters="ABC", column_labels=("1", "2", "
 
     # ── задания ──
     choices_total = sum(pos_counts.values())
-    where = ("слева", "в центре", "справа")
+    where = ("слева", "справа") if n_alts == 2 else ("слева", "в центре", "справа")
     choice_split = [
         {"key": f"c{i + 1}",
-         "label": f"{column_labels[i]} ({where[i] if n_alts == 3 else i + 1})",
+         "label": f"{column_labels[i]} ({position})",
          "n": pos_counts[str(i + 1)]}
-        for i in range(n_alts)
+        for i, position in enumerate(where)
     ]
     for c in choice_split:
         c["pct"] = _pct(c["n"], choices_total)
@@ -239,8 +248,8 @@ def compute(db, questions, attributes, letters="ABC", column_labels=("1", "2", "
         kind = q.get("type", "single")
         others = sorted({a[q["code"] + "_other"] for a in answers.values()
                          if a.get(q["code"] + "_other")})
-        if kind == "text":
-            # свободный ввод: одинаковые ответы без учёта регистра — вместе
+        if kind in ("text", "select"):
+            # Одинаковые названия группируются без учёта регистра.
             groups = {}
             for a in answers.values():
                 v = a.get(q["code"])

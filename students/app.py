@@ -2,8 +2,8 @@
 РЭУ им. Г.В. Плеханова.
 
 Поток: согласие -> анкета -> инструкция -> пример -> задания выбора
-(три сервиса) -> заключительные вопросы -> благодарность. Состояние респондента хранится в БД
-(stage и step), в куке только UUID.
+(два сервиса) -> заключительные вопросы -> благодарность. Состояние
+респондента хранится в БД (stage и step), в куке только UUID.
 """
 
 import csv
@@ -54,7 +54,6 @@ CONSENT_VERSION = "v2"
 with open(os.path.join(BASE_DIR, "design/questions.json"), encoding="utf-8") as f:
     ALL_QUESTIONS = json.load(f)["questions"]
 
-# анкета до заданий и заключительные вопросы ("after_tasks": true)
 QUESTIONS = [q for q in ALL_QUESTIONS if not q.get("after_tasks")]
 POST_QUESTIONS = [q for q in ALL_QUESTIONS if q.get("after_tasks")]
 
@@ -65,40 +64,32 @@ OTHER_SUFFIX = "_other"
 OTHER_MAX_LEN = 100
 
 DESIGN_MODE = os.environ.get("DESIGN_MODE", "individual")
-N_TASKS = int(os.environ.get("N_TASKS", "10"))
+N_TASKS = int(os.environ.get("N_TASKS", "13"))
 N_REPEATS = int(os.environ.get("N_REPEATS", "2"))
 DESIGN_SEED = int(os.environ.get("DESIGN_SEED", "20261109"))
 
 # Сервисов в одном задании. Буквы — внутренние коды профилей,
 # подписи — то, что видит респондент в колонках слева направо.
-N_ALTS = 3
-LETTERS = "ABC"
-COLUMN_LABELS = ("Сервис А", "Сервис Б", "Сервис В")
+LETTERS = "AB"
+COLUMN_LABELS = ("Сервис А", "Сервис Б")
+N_ALTS = len(LETTERS)
 
 # Сценарий выбора: один для всех заданий. SCENARIO — в инструкции,
 # TASK_QUESTION — вопрос над таблицей в каждой ситуации и в примере
-SCENARIO = ("Представьте, что вы выбираете ЛЛМ-сервис, которым будете "
-            "пользоваться для повседневных задач — учёбы, работы и других дел.")
-TASK_QUESTION = "Какой ЛЛМ-сервис вы предпочли бы использовать для своих повседневных задач?"
-LEGACY_SCENARIO = ("Представьте, что вы выбираете ЛЛМ для подготовки к экзамену: "
-                   "вам нужно разобраться в учебном материале и решить тренировочные задания.")
-LEGACY_SCENARIO_SHORT = ("Подготовка к экзамену: нужно разобраться в учебном материале "
-                         "и решить тренировочные задания")
-LEGACY_TASK_QUESTION = "Какой сервис вы предпочли бы использовать?"
-LEGACY_QUESTION_COLUMNS = ("field", "field_other", "llm_duration")
+SCENARIO = ("Представьте, что вы выбираете ИИ-сервис для повседневных задач — учёбы, работы "
+            "и личных дел — в режиме чата. Вы вводите запросы, при необходимости загружаете "
+            "документы, таблицы или изображения, получаете ответы и задаёте уточняющие вопросы.")
+TASK_QUESTION = "Какой ИИ-сервис вы предпочли бы использовать для повседневных задач в режиме чата?"
 
 RESULTS_KEY = os.environ.get("RESULTS_KEY", "")
 ADMIN_HOURS = 12
 
-# Пример перед заданиями — ровно таблица из описания исследования.
-# Здесь, а не в attributes.json: правка того файла дала бы новый design_id.
+# Пример перед заданиями. Выбор в нём не записывается.
 EXAMPLE_SET = (
-    {"accuracy": "chatgpt", "explanations": "claude", "speed": "alice",
+    {"accuracy": "chatgpt", "files": "claude", "speed": "alice",
      "cost": "deepseek", "access": "gigachat", "privacy": "claude"},
-    {"accuracy": "deepseek", "explanations": "chatgpt", "speed": "claude",
+    {"accuracy": "deepseek", "files": "chatgpt", "speed": "claude",
      "cost": "gigachat", "access": "alice", "privacy": "gigachat"},
-    {"accuracy": "gigachat", "explanations": "alice", "speed": "deepseek",
-     "cost": "chatgpt", "access": "claude", "privacy": "deepseek"},
 )
 
 
@@ -119,7 +110,7 @@ def current_respondent():
     if not rid:
         return None
     return get_db().execute(
-        "SELECT * FROM respondent WHERE id = ?", (rid,)
+        "SELECT * FROM respondent WHERE id = ? AND design_id = ?", (rid, DESIGN_ID)
     ).fetchone()
 
 
@@ -146,10 +137,11 @@ def plural_ru(n, one, few, many):
 
 def ensure_design():
     """Находит или создаёт строку design под текущие настройки."""
-    raw = json.dumps(ATTRIBUTES, ensure_ascii=False, sort_keys=True)
+    spec = {"attributes": ATTRIBUTES, "n_tasks": N_TASKS,
+            "n_repeats": N_REPEATS, "n_alts": N_ALTS}
+    raw = json.dumps(spec, ensure_ascii=False, sort_keys=True)
     attrs_hash = hashlib.sha256(raw.encode()).hexdigest()[:16]
 
-    spec = {"attributes": ATTRIBUTES}
     if DESIGN_MODE == "shared":
         spec["tasks"] = generate(ATTRIBUTES, DESIGN_SEED, N_TASKS, N_ALTS)
 
@@ -203,37 +195,19 @@ def materialize_tasks(rid):
             (rid, i, json.dumps(profiles, ensure_ascii=False), order, repeat_of),
         )
 
-    # в каком порядке профили A, B, C стоят на экране
+    # в каком порядке профили A и B стоят на экране
     orders = ["".join(rng.sample(LETTERS, N_ALTS)) for _ in sets]
     for i, profiles in enumerate(sets):
         insert(i, profiles, orders[i])
 
-    # Повторы: тот же набор, но каждый сервис переезжает в другую колонку
-    # (циклический сдвиг). Последнее задание не берём, чтобы повтор
-    # не шёл сразу за оригиналом.
+    # Повторы показывают ту же пару с переставленными колонками.
+    # Последнее задание не берём, чтобы повтор не шёл сразу за оригиналом.
     n = len(sets)
     pool = list(range(n - 1))
     for j, orig in enumerate(rng.sample(pool, min(N_REPEATS, len(pool)))):
-        shift = rng.randint(1, N_ALTS - 1)
-        order = orders[orig][shift:] + orders[orig][:shift]
-        insert(n + j, sets[orig], order, repeat_of=orig)
+        insert(n + j, sets[orig], orders[orig][::-1], repeat_of=orig)
 
-    db.execute("UPDATE respondent SET design_id = ?, seed = ? WHERE id = ?",
-               (DESIGN_ID, seed, rid))
-
-
-def task_attributes(design_id):
-    if design_id is None or design_id == DESIGN_ID:
-        return DESIGN_SPEC["attributes"]
-    row = get_db().execute("SELECT spec_json FROM design WHERE id = ?",
-                           (design_id,)).fetchone()
-    if row and row["spec_json"]:
-        return json.loads(row["spec_json"])["attributes"]
-    return DESIGN_SPEC["attributes"]
-
-
-def legacy_task_design(attributes):
-    return any(attr["code"] == "time_saving" for attr in attributes)
+    db.execute("UPDATE respondent SET seed = ? WHERE id = ?", (seed, rid))
 
 
 def level_view(levels, value):
@@ -245,11 +219,11 @@ def level_view(levels, value):
     return {"pre": "", "em": label}
 
 
-def build_table(columns, attributes):
+def build_table(columns):
     """columns — профили в порядке колонок на экране.
     Расшифровка — из снимка дизайна, а не из текущего attributes.json."""
     rows = []
-    for attr in attributes:
+    for attr in DESIGN_SPEC["attributes"]:
         levels = {level["value"]: level for level in attr["levels"]}
         rows.append({
             "name": attr["name"],
@@ -273,6 +247,7 @@ def task_columns(row):
 #           (exclusive: true, например «Не применяю»). В БД — одна строка,
 #           выбранные коды через «;»;
 #   grid  — таблица «строка × вариант», ответ каждой строки отдельно;
+#   select — один вариант из выпадающего списка;
 #   text  — свободный ввод.
 # Вопросы с "after_tasks": true задаются после заданий (этап post).
 
@@ -349,7 +324,7 @@ def answer_codes(q):
 
 
 def visible_step(qs, idx, answers):
-    """У незавершённой анкеты прежней версии до текущего шага могут быть пробелы."""
+    """Находит первый видимый вопрос, если до текущего шага остался пробел."""
     for i, q in enumerate(qs[:idx]):
         required = answer_codes(q) if is_grid(q) else [q["code"]]
         if not is_skipped(q, answers) and not all(answers.get(c) for c in required):
@@ -474,7 +449,7 @@ def survey_columns():
     cols = []
     for q in ALL_QUESTIONS:
         cols += csv_columns(q)
-    return cols + list(LEGACY_QUESTION_COLUMNS)
+    return cols
 
 
 def export_csv():
@@ -484,7 +459,11 @@ def export_csv():
     q_cols = survey_columns()
 
     answers = {}
-    for a in db.execute("SELECT respondent_id, question_code, value FROM survey_answer"):
+    for a in db.execute(
+        """SELECT a.respondent_id, a.question_code, a.value FROM survey_answer a
+           JOIN respondent r ON r.id = a.respondent_id WHERE r.design_id = ?""",
+        (DESIGN_ID,),
+    ):
         answers.setdefault(a["respondent_id"], {})[a["question_code"]] = a["value"]
 
     rows = db.execute(
@@ -493,17 +472,12 @@ def export_csv():
                   t.idx, t.profiles_json, t.display_order, t.repeat_of,
                   t.choice, t.shown_at, t.answered_at, t.dwell_ms
            FROM respondent r LEFT JOIN task t ON t.respondent_id = r.id
-           ORDER BY r.created_at, r.id, t.idx"""
+           WHERE r.design_id = ?
+           ORDER BY r.created_at, r.id, t.idx""",
+        (DESIGN_ID,),
     ).fetchall()
 
     attr_codes = [a["code"] for a in DESIGN_SPEC["attributes"]]
-    parsed = []
-    for r in rows:
-        profs = json.loads(r["profiles_json"]) if r["profiles_json"] else []
-        for p in profs:
-            attr_codes += [c for c in p if c not in attr_codes]
-        parsed.append((r, profs))
-
     choice_of = {(r["id"], r["idx"]): r["choice"] for r in rows if r["idx"] is not None}
 
     out = io.StringIO()
@@ -517,12 +491,11 @@ def export_csv():
         + q_cols + task_cols
     )
 
-    for r, profs in parsed:
+    for r in rows:
         ans = answers.get(r["id"], {})
         q_vals = []
         for q in ALL_QUESTIONS:
             q_vals += csv_values(q, ans)
-        q_vals += [ans.get(c, "") for c in LEGACY_QUESTION_COLUMNS]
         base = [r["id"], r["stage"], r["created_at"], r["consent_at"],
                 r["consent_version"], r["finished_at"], r["is_mobile"],
                 r["design_id"]] + q_vals
@@ -531,9 +504,9 @@ def export_csv():
             w.writerow(base + [""] * len(task_cols))
             continue
 
-        by_letter = dict(zip(LETTERS, profs))
+        by_letter = dict(zip(LETTERS, json.loads(r["profiles_json"])))
         choice = r["choice"] or ""
-        # 1 / 2 / 3 — номер колонки на экране, как видел респондент
+        # 1 / 2 — номер колонки на экране, как видел респондент
         position = r["display_order"].index(choice) + 1 if choice else ""
 
         consistent = ""
@@ -588,9 +561,9 @@ def start():
     db = get_db()
     db.execute(
         """INSERT INTO respondent
-               (id, stage, step, created_at, consent_at, consent_version, is_mobile)
-           VALUES (?, 'survey', 0, ?, ?, ?, ?)""",
-        (rid, now(), now(), CONSENT_VERSION,
+               (id, design_id, stage, step, created_at, consent_at, consent_version, is_mobile)
+           VALUES (?, ?, 'survey', 0, ?, ?, ?, ?)""",
+        (rid, DESIGN_ID, now(), now(), CONSENT_VERSION,
          is_mobile(request.headers.get("User-Agent"))),
     )
     db.commit()
@@ -605,8 +578,7 @@ def start():
 # вести после последнего вопроса.
 SECTIONS = {
     "survey": {"qs": QUESTIONS, "endpoint": "survey", "label": "Вопрос"},
-    "post": {"qs": POST_QUESTIONS, "endpoint": "post",
-             "label": "Заключительные вопросы"},
+    "post": {"qs": POST_QUESTIONS, "endpoint": "post", "label": "Заключительные вопросы"},
 }
 
 
@@ -800,26 +772,24 @@ def tasks_intro():
         _set_step(r["id"], 1)
         return redirect(url_for("tasks_example"))
 
-    attributes = task_attributes(r["design_id"])
-    scenario = LEGACY_SCENARIO if legacy_task_design(attributes) else SCENARIO
     return render_template("task_intro.html", total=task_total(r["id"]),
-                           attributes=attributes, scenario=scenario,
+                           attributes=DESIGN_SPEC["attributes"], scenario=SCENARIO,
                            journey=journey("intro", 1))
 
 
-def example_table(attributes):
+def example_table():
     """Если кода нет в текущих характеристиках, берётся первый уровень,
     чтобы пример не ломался после правок json."""
     cols = []
     for src in EXAMPLE_SET:
         prof = {}
-        for attr in attributes:
+        for attr in DESIGN_SPEC["attributes"]:
             codes = [l["value"] for l in attr["levels"]]
             code = attr["code"]
-            v = src.get("speed" if code == "time_saving" else code)
-            prof[attr["code"]] = v if v in codes else codes[0]
+            v = src.get(code)
+            prof[code] = v if v in codes else codes[0]
         cols.append(prof)
-    return build_table(cols, attributes)
+    return build_table(cols)
 
 
 @app.route("/tasks/example", methods=["GET", "POST"])
@@ -837,10 +807,7 @@ def tasks_example():
         _set_step(r["id"], 0, stage="tasks")
         return redirect(url_for("task", idx=0))
 
-    attributes = task_attributes(r["design_id"])
-    scenario = LEGACY_SCENARIO_SHORT if legacy_task_design(attributes) else None
-    return render_template("task_example.html", rows=example_table(attributes),
-                           question=TASK_QUESTION, legacy_scenario=scenario,
+    return render_template("task_example.html", rows=example_table(), question=TASK_QUESTION,
                            journey=journey("intro", 2))
 
 
@@ -852,14 +819,11 @@ def tasks_entry():
     return redirect_to_stage(r)
 
 
-def render_task(row, idx, total, design_id, error=None, status=200):
-    attributes = task_attributes(design_id)
-    legacy = legacy_task_design(attributes)
+def render_task(row, idx, total, error=None, status=200):
     return render_template(
-        "task.html", rows=build_table(task_columns(row), attributes),
+        "task.html", rows=build_table(task_columns(row)),
         idx=idx, pos=idx + 1, total=total, error=error,
-        question=LEGACY_TASK_QUESTION if legacy else TASK_QUESTION,
-        legacy_scenario=LEGACY_SCENARIO_SHORT if legacy else None,
+        question=TASK_QUESTION,
         journey=journey("tasks", idx + 1, total),
     ), status
 
@@ -885,7 +849,7 @@ def task(idx):
                    (now(), row["id"]))
         db.commit()
 
-    return render_task(row, idx, task_total(r["id"]), r["design_id"])
+    return render_task(row, idx, task_total(r["id"]))
 
 
 @app.post("/task/<int:idx>")
@@ -906,15 +870,14 @@ def task_submit(idx):
         return finish_tasks(r["id"])
     total = task_total(r["id"])
 
-    # форма присылает номер колонки на экране (1, 2, 3),
+    # форма присылает номер колонки на экране (1, 2),
     # в БД пишем букву профиля, стоявшего в этой колонке
     try:
         col = int(request.form.get("choice", ""))
     except ValueError:
         col = 0
     if not 1 <= col <= N_ALTS:
-        return render_task(row, idx, total, r["design_id"],
-                           error="Выберите один из сервисов", status=400)
+        return render_task(row, idx, total, error="Выберите один из сервисов", status=400)
     choice = row["display_order"][col - 1]
 
     # активное время из браузера: пока вкладка в фоне, отсчёт стоит
@@ -966,16 +929,8 @@ def results():
         abort(404)
     if not is_admin():
         return render_template("admin_login.html")
-    db = get_db()
-    attributes = {a["code"]: a for a in DESIGN_SPEC["attributes"]}
-    designs = db.execute(
-        """SELECT DISTINCT r.design_id FROM respondent r
-           JOIN task t ON t.respondent_id = r.id WHERE t.choice IS NOT NULL"""
-    )
-    for (design_id,) in designs:
-        for attr in task_attributes(design_id):
-            attributes.setdefault(attr["code"], attr)
-    stats = admin.compute(db, ALL_QUESTIONS, list(attributes.values()), LETTERS, COLUMN_LABELS)
+    stats = admin.compute(get_db(), ALL_QUESTIONS, DESIGN_SPEC["attributes"],
+                          LETTERS, COLUMN_LABELS, DESIGN_ID)
     return render_template("admin.html", s=stats)
 
 

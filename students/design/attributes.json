@@ -1,5 +1,5 @@
 {
-  "version": "v1",
+  "version": "v2",
   "attributes": [
     {
       "code": "accuracy",
@@ -15,10 +15,10 @@
       ]
     },
     {
-      "code": "explanations",
-      "name": "Качество объяснений",
-      "icon": "bulb",
-      "description": "Понятность и последовательность объяснений, помогающих разобраться в теме.",
+      "code": "files",
+      "name": "Работа с файлами",
+      "icon": "files",
+      "description": "Чтение и анализ загруженных документов — Word, PDF, Excel и других форматов, — а также создание и редактирование текстов, таблиц и графиков на их основе.",
       "levels": [
         {"value": "gigachat", "label": "Как у GigaChat", "em": "GigaChat"},
         {"value": "alice", "label": "Как у Алисы AI", "em": "Алисы AI"},

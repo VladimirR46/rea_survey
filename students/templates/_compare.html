@@ -1,9 +1,9 @@
 {% from "_icons.html" import icon %}
-{# Таблица сравнения трёх сервисов. Каждая колонка — один label:
+{# Таблица сравнения сервисов. Каждая колонка — один label:
    клик в любом месте колонки выбирает сервис.
    name — имя поля формы; для примера своё, оно никуда не отправляется. #}
 {% macro compare(rows, name="choice", required=true) -%}
-<div class="cmp" style="--rows: {{ rows|length }}">
+<div class="cmp" style="--rows: {{ rows|length }}; --alternatives: {{ column_labels|length }}">
     {% for row in rows %}
     <div class="cmp-attr" style="--r: {{ loop.index }}">
         <span class="cmp-ico">{{ icon(row.icon) }}</span>
@@ -19,7 +19,7 @@
     <label class="alt alt-{{ col }}">
         <input type="radio" name="{{ name }}" value="{{ col }}" class="sr" {% if required %}required{% endif %}>
         <span class="alt-head">
-            <span class="alt-letter">{{ label[-1] }}</span>
+            <span class="alt-letter" aria-hidden="true">{{ label[-1] }}</span>
             <span class="alt-name">{{ label }}</span>
             <span class="alt-check">{{ icon("check") }}</span>
         </span>

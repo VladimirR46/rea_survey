@@ -42,10 +42,10 @@ CREATE TABLE IF NOT EXISTS task (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     respondent_id   TEXT NOT NULL REFERENCES respondent(id),
     idx             INTEGER NOT NULL,        -- порядковый номер, с нуля
-    profiles_json   TEXT NOT NULL,           -- [A, B, C]: снимок характеристик
-    display_order   TEXT NOT NULL,           -- колонки слева направо, например 'BCA'
+    profiles_json   TEXT NOT NULL,           -- [A, B]: снимок характеристик
+    display_order   TEXT NOT NULL,           -- колонки слева направо, например 'BA'
     repeat_of       INTEGER,                 -- idx исходного задания, если это повтор
-    choice          TEXT,                    -- 'A' | 'B' | 'C'
+    choice          TEXT,                    -- 'A' | 'B'
     shown_at        TEXT,
     answered_at     TEXT,
     dwell_ms        INTEGER,
