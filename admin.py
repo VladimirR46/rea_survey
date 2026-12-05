@@ -229,14 +229,68 @@ def compute(db, questions, attributes):
         levels.append({"name": a["name"], "lv": items})
 
     # ── анкета ──
+    age_buckets = [
+        ("До 25", lambda v: v < 25),
+        ("25–34", lambda v: 25 <= v <= 34),
+        ("35–44", lambda v: 35 <= v <= 44),
+        ("45–54", lambda v: 45 <= v <= 54),
+        ("55–64", lambda v: 55 <= v <= 64),
+        ("65 и старше", lambda v: v >= 65),
+    ]
     survey = []
     for q in questions:
-        items = [(o["label"], sum(1 for a in answers.values() if a.get(q["code"]) == o["value"]))
-                 for o in q["options"]]
-        bars, n = _bars(items)
-        others = sorted({a[q["code"] + "_other"] for a in answers.values()
-                         if a.get(q["code"] + "_other")})
-        survey.append({"text": q["text"], "bars": bars, "n": n, "others": others})
+        if q.get("type") == "number":
+            vals = []
+            for a in answers.values():
+                raw = a.get(q["code"])
+                if raw is not None:
+                    try:
+                        vals.append(int(raw))
+                    except ValueError:
+                        pass
+            items = [(label, sum(1 for v in vals if pred(v))) for label, pred in age_buckets]
+            bars, n = _bars(items)
+            summary = (
+                f"среднее {statistics.mean(vals):.1f} · медиана {statistics.median(vals):g} · от {min(vals)} до {max(vals)}"
+                if vals else None
+            )
+            survey.append({"text": q["text"], "bars": bars, "n": n, "others": [], "summary": summary})
+        else:
+            items = [(o["label"], sum(1 for a in answers.values() if a.get(q["code"]) == o["value"]))
+                     for o in q["options"]]
+            bars, n = _bars(items)
+            others = sorted({a[q["code"] + "_other"] for a in answers.values()
+                             if a.get(q["code"] + "_other")})
+            summary = None
+            if q.get("scale"):
+                vals = []
+                for a in answers.values():
+                    raw = a.get(q["code"])
+                    if raw is not None:
+                        try:
+                            vals.append(int(raw))
+                        except ValueError:
+                            pass
+                if vals:
+                    summary = f"среднее {statistics.mean(vals):.2f}"
+            survey.append({"text": q["text"], "bars": bars, "n": n, "others": others, "summary": summary})
+
+    gaia_codes = [q["code"] for q in questions if q.get("scale_group") == "gaia6"]
+    gaia_scores = []
+    if gaia_codes:
+        for a in answers.values():
+            if all(c in a for c in gaia_codes):
+                try:
+                    gaia_scores.append(sum(int(a[c]) for c in gaia_codes) / len(gaia_codes))
+                except ValueError:
+                    pass
+    gaia6 = {
+        "n": len(gaia_scores),
+        "mean": f"{statistics.mean(gaia_scores):.2f}" if gaia_scores else None,
+        "median": f"{statistics.median(gaia_scores):.2f}" if gaia_scores else None,
+        "min": f"{min(gaia_scores):.2f}" if gaia_scores else None,
+        "max": f"{max(gaia_scores):.2f}" if gaia_scores else None,
+    }
 
     return {
         "kpi": kpi,
@@ -246,6 +300,7 @@ def compute(db, questions, attributes):
         "choice_split": choice_split,
         "repeat": {"ok": rep_ok, "total": rep_total, "pct": _pct(rep_ok, rep_total)},
         "levels": levels,
+        "gaia6": gaia6,
         "survey": survey,
         "rows": rows,
         "updated": datetime.now(MSK).strftime("%d.%m.%Y %H:%M"),

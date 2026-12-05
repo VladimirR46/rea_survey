@@ -274,10 +274,24 @@ def prev_visible(idx, answers):
 
 def other_option(question):
     """Вариант этого вопроса, требующий текстового ответа, или None."""
-    for opt in question["options"]:
+    for opt in question.get("options", ()):
         if opt.get("other"):
             return opt
     return None
+
+
+def parse_number_answer(question, raw):
+    """Проверяет целый числовой ответ в заданных границах.
+    Возвращает (str_value, None) или (None, error_message)."""
+    text = (raw or "").strip()
+    q_min = question.get("min")
+    q_max = question.get("max")
+    if not (text.isascii() and text.isdigit()):
+        return None, f"Укажите целое число от {q_min} до {q_max}"
+    val = int(text)
+    if (q_min is not None and val < q_min) or (q_max is not None and val > q_max):
+        return None, f"Укажите число от {q_min} до {q_max}"
+    return str(val), None
 
 
 def clean_other_text(raw):
@@ -398,6 +412,22 @@ def progress(idx, answers):
     return pos, len(visible)
 
 
+def gaia6_mean(ans, codes):
+    """Среднее по шкале GAIA-6, если даны ответы на все 6 вопросов; иначе None."""
+    if not codes:
+        return None
+    vals = []
+    for c in codes:
+        raw = ans.get(c)
+        if raw is None:
+            return None
+        try:
+            vals.append(int(raw))
+        except ValueError:
+            return None
+    return round(sum(vals) / len(vals), 2)
+
+
 def export_csv():
     """Все данные одной таблицей: строка на ситуацию выбора.
 
@@ -406,11 +436,16 @@ def export_csv():
     Значения — коды из json (support, t30, ...), а не подписи."""
     db = get_db()
 
+    all_q = QUESTIONS + POST_QUESTIONS
+    gaia_codes = [q["code"] for q in all_q if q.get("scale_group") == "gaia6"]
+
     q_cols = []
-    for q in QUESTIONS + POST_QUESTIONS:
+    for q in all_q:
         q_cols.append(q["code"])
         if other_option(q):
             q_cols.append(q["code"] + OTHER_SUFFIX)
+        if gaia_codes and q["code"] == gaia_codes[-1]:
+            q_cols.append("gaia6_mean")
 
     answers = {}
     for a in db.execute("SELECT respondent_id, question_code, value FROM survey_answer"):
@@ -449,9 +484,13 @@ def export_csv():
 
     for r, pa, pb in parsed:
         ans = answers.get(r["id"], {})
+        mean = gaia6_mean(ans, gaia_codes)
         base = [r["id"], r["stage"], r["created_at"], r["consent_at"],
                 r["consent_version"], r["finished_at"], r["is_mobile"],
-                r["design_id"]] + [ans.get(c, "") for c in q_cols]
+                r["design_id"]] + [
+                    ("" if mean is None else mean) if c == "gaia6_mean" else ans.get(c, "")
+                    for c in q_cols
+                ]
 
         if r["idx"] is None:
             w.writerow(base)
@@ -876,9 +915,15 @@ def post_question(idx):
         _set_step(r["id"], target)
         return redirect(url_for("post_question", idx=target))
 
-    value = request.form.get("value")
-    if value not in {o["value"] for o in question["options"]}:
-        return page(error="Выберите один из вариантов", status=400)
+    if question.get("type") == "number":
+        raw = request.form.get("value", "")
+        value, err = parse_number_answer(question, raw)
+        if err:
+            return page(selected=raw.strip(), error=err, status=400)
+    else:
+        value = request.form.get("value")
+        if value not in {o["value"] for o in question["options"]}:
+            return page(error="Выберите один из вариантов", status=400)
 
     db = get_db()
     db.execute(

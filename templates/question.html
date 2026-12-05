@@ -5,6 +5,8 @@
 {% block content %}
     <div class="progress">{% if progress_label %}{{ progress_label }}: {{ pos }} из {{ total }}{% else %}Вопрос {{ pos }} из {{ total }}{% endif %}</div>
 
+    {% if question.intro %}<p class="question-intro">{{ question.intro }}</p>{% endif %}
+
     <h1 class="question-text">{{ question.text }}</h1>
 
     {% if question.hint %}<p class="question-hint">{{ question.hint }}</p>{% endif %}
@@ -12,38 +14,63 @@
     {% if error %}<div class="error">{{ error }}</div>{% endif %}
 
     <form method="post" action="{{ action or url_for('survey_submit', idx=idx) }}">
-        <div class="options">
-            {% for opt in question.options %}
-                {% if opt.other %}
-                    <!-- поле ввода лежит рядом с label, а не внутри: клик по нему
-                         не должен переключать переключатель -->
-                    <div class="option-other">
+        {% if question.type == "number" %}
+            <input type="number" name="value" class="number-input"
+                   inputmode="numeric"
+                   min="{{ question.min }}" max="{{ question.max }}" step="1"
+                   value="{{ selected or '' }}"
+                   placeholder="{{ question.placeholder or '' }}"
+                   required autofocus>
+        {% elif question.scale %}
+            <div class="scale">
+                <div class="scale-row">
+                    {% for opt in question.options %}
+                        <label class="option scale-opt" title="{{ opt.label }}">
+                            <input type="radio" name="value" value="{{ opt.value }}"
+                                   {% if selected == opt.value %}checked{% endif %} required>
+                            <span class="scale-num">{{ opt.value }}</span>
+                        </label>
+                    {% endfor %}
+                </div>
+                <div class="scale-anchors">
+                    <span>{{ question.options[0].value }} — {{ question.scale_min_label }}</span>
+                    <span>{{ question.options[-1].value }} — {{ question.scale_max_label }}</span>
+                </div>
+            </div>
+        {% else %}
+            <div class="options">
+                {% for opt in question.options %}
+                    {% if opt.other %}
+                        <!-- поле ввода лежит рядом с label, а не внутри: клик по нему
+                             не должен переключать переключатель -->
+                        <div class="option-other">
+                            <label class="option">
+                                <input type="radio" name="value" value="{{ opt.value }}"
+                                       {% if selected == opt.value %}checked{% endif %} required>
+                                <span class="option-body">
+                                    <span class="option-label">{{ opt.label }}</span>
+                                </span>
+                            </label>
+                            <input type="text" name="other_text" class="other-input"
+                                   maxlength="{{ other_max }}"
+                                   value="{{ other_value or '' }}"
+                                   placeholder="{{ opt.other_placeholder or 'Укажите' }}"
+                                   aria-label="{{ opt.other_placeholder or 'Укажите' }}">
+                        </div>
+                    {% else %}
+                        <!-- вся плашка — это label, поэтому кликается целиком -->
                         <label class="option">
                             <input type="radio" name="value" value="{{ opt.value }}"
                                    {% if selected == opt.value %}checked{% endif %} required>
                             <span class="option-body">
                                 <span class="option-label">{{ opt.label }}</span>
+                                {% if opt.hint %}<span class="option-hint">{{ opt.hint }}</span>{% endif %}
                             </span>
                         </label>
-                        <input type="text" name="other_text" class="other-input"
-                               maxlength="{{ other_max }}"
-                               value="{{ other_value or '' }}"
-                               placeholder="{{ opt.other_placeholder or 'Укажите' }}"
-                               aria-label="{{ opt.other_placeholder or 'Укажите' }}">
-                    </div>
-                {% else %}
-                    <!-- вся плашка — это label, поэтому кликается целиком -->
-                    <label class="option">
-                        <input type="radio" name="value" value="{{ opt.value }}"
-                               {% if selected == opt.value %}checked{% endif %} required>
-                        <span class="option-body">
-                            <span class="option-label">{{ opt.label }}</span>
-                            {% if opt.hint %}<span class="option-hint">{{ opt.hint }}</span>{% endif %}
-                        </span>
-                    </label>
-                {% endif %}
-            {% endfor %}
-        </div>
+                    {% endif %}
+                {% endfor %}
+            </div>
+        {% endif %}
 
         <div class="nav">
             {% if has_prev %}
